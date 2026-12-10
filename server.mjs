@@ -1,0 +1,315 @@
+import assets from './assets.mjs';
+import {qrSvg} from './qr.mjs';
+
+const CONSENT = 'athar-demo-v1';
+const SHOP = '__Host-athar-shop';
+const SELL = '__Host-athar-seller';
+const DAY = 86400;
+const encoder = new TextEncoder();
+const statusSet = new Set(['new','contacted','accepted','declined']);
+const kindSet = new Set(['order','box','demand']);
+const cityList = [
+ ['Liwa','ليوا'],['Mezairaa','مزيرعة'],['Madinat Zayed','مدينة زايد'],
+ ['Ghayathi','غياثي'],['Ruwais','الرويس'],['Mirfa','المرفأ'],['Sila','السلع'],
+ ['Abu Dhabi','أبوظبي'],['Dubai','دبي'],['Al Ain','العين'],['Sharjah','الشارقة'],
+ ['Other','أخرى']
+];
+const cityName = v => cityList.find(([en,ar]) => v?.toLowerCase?.() === en.toLowerCase() || v === ar)?.[0] ?? null;
+const stamp = () => new Date().toISOString();
+const now = () => Math.floor(Date.now()/1000);
+class Http extends Error { constructor(status, message) { super(message); this.status = status; } }
+const fail = (status, message) => { throw new Http(status,message); };
+const required = (val,max,label,min=1) => {
+ if (typeof val !== 'string' || val.trim().length < min || val.trim().length > max || /[\p{Cc}\p{Cf}\x3c\x3e]/u.test(val))
+  fail(400,`Invalid ${label}.`);
+ return val.trim();
+};
+const optional = (val,max,label) => val == null || val === '' ? '' : required(val,max,label);
+const followup = val => {
+ if (val == null || val === '') return '';
+ if (typeof val !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(val)) fail(400,'Use a valid follow-up date.');
+ const d=new Date(val+'T00:00:00Z');
+ if (isNaN(+d)||d.toISOString().slice(0,10)!==val) fail(400,'Use a valid follow-up date.');
+ return val;
+};
+const city = v => cityName(required(v,60,'city')) ?? fail(400,'Choose a supported city.');
+const id = () => crypto.randomUUID();
+const hex = b => Array.from(new Uint8Array(b), n => n.toString(16).padStart(2,'0')).join('');
+const hash = async s => hex(await crypto.subtle.digest('SHA-256',encoder.encode(s)));
+const random = n => crypto.getRandomValues(new Uint8Array(n));
+async function derive(password, salt) {
+ const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
+ return hex(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:encoder.encode(salt),iterations:100000},key,256));
+}
+function equal(a,b) {
+ if (typeof a!=='string'||typeof b!=='string'||a.length!==b.length) return false;
+ let v=0; for(let i=0;i<a.length;i++) v |= a.charCodeAt(i)^b.charCodeAt(i); return v===0;
+}
+const jsonHeaders = {'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-frame-options':'DENY'};
+const json = (body,status=200,cookies=[]) => {
+ const h=new Headers(jsonHeaders); cookies.forEach(c=>h.append('set-cookie',c)); return new Response(JSON.stringify(body),{status,headers:h});
+};
+const cookie = (name,val,max) => `${name}=${val}; Path=/; Max-Age=${max}; HttpOnly; Secure; SameSite=Strict`;
+function credential(req,name) {
+ const m=(req.headers.get('cookie')||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(name+'='));
+ const val=m?.slice(name.length+1);
+ return /^[0-9a-f]{64}$/.test(val??'')?val:null;
+}
+async function body(req,url) {
+ if (req.headers.get('origin') !== url.origin) fail(403,'Same-origin request required.');
+ if ((req.headers.get('content-type')||'').split(';')[0].trim().toLowerCase() !== 'application/json') fail(415,'Use JSON.');
+ if (Number(req.headers.get('content-length')) > 8192) fail(413,'Request too large.');
+ const reader=req.body?.getReader();
+ if (!reader) fail(400,'JSON body required.');
+ const decoder=new TextDecoder(); let len=0, data='';
+ for (;;) {
+  const {value,done}=await reader.read(); if(done) break;
+  len += value.byteLength;
+  if (len>8192) { await reader.cancel(); fail(413,'Request too large.'); }
+  data += decoder.decode(value,{stream:true});
+ }
+ data += decoder.decode();
+ let value; try {value=JSON.parse(data);} catch {fail(400,'Invalid JSON.');}
+ if(!value || typeof value!=='object' || Array.isArray(value)) fail(400,'JSON object required.');
+ return value;
+}
+const stmt = (db,sql,p=[]) => db.prepare(sql).bind(...p);
+const first = (db,sql,...p) => stmt(db,sql,p).first();
+const all = async (db,sql,...p) => (await stmt(db,sql,p).all()).results ?? [];
+const run = (db,sql,...p) => stmt(db,sql,p).run();
+const count = async (db,sql,...p) => Number((await first(db,sql,...p))?.n ?? 0);
+const initialized=new WeakMap();
+function initDemo(db){
+ if(!initialized.has(db)){
+  const p=(async()=>{
+   if(await first(db,'SELECT id FROM products WHERE id=?','coffee')) return;
+   await db.batch([
+    stmt(db,`INSERT OR IGNORE INTO sellers(slug,name,arabic,city) VALUES
+     ('oasis-dates','Oasis Dates · Demo','تمور الواحة · تجريبي','Liwa'),
+     ('dune-honey','Dune Honey · Demo','عسل الكثبان · تجريبي','Liwa'),
+     ('liwa-coffee','Liwa Coffee · Demo','قهوة ليوا · تجريبي','Mezairaa')`),
+    stmt(db,`INSERT OR IGNORE INTO products(id,slug,name,arabic,price_cents) VALUES
+     ('dates','oasis-dates','Khalas Dates','تمور خلاص',3500),
+     ('honey','dune-honey','Desert Honey','عسل صحراوي',4800),
+     ('coffee','liwa-coffee','Arabic Coffee','قهوة عربية',3200)`)
+   ]);
+  })().catch(e=>{initialized.delete(db);throw e;});
+  initialized.set(db,p);
+ }
+ return initialized.get(db);
+}
+
+async function limit(req,db,key,max,window=900) {
+ const ip=req.headers.get('cf-connecting-ip')??'local';
+ const ident=await hash(`ratelimit:${key}:${ip}`);
+ const bucket=Math.floor(now()/window);
+ const result=await first(db,'INSERT INTO rate_limits(id,bucket,n) VALUES(?,?,1) ON CONFLICT(id,bucket) DO UPDATE SET n=n+1 RETURNING n',ident,bucket);
+ if ((result?.n ?? 0)>max) fail(429,'Too many attempts. Try again later.');
+ if((result?.n??0)===1) await run(db,'DELETE FROM rate_limits WHERE id=? AND bucket<?',ident,bucket-2);
+}
+async function shopper(db,req,cookies,create=false) {
+ const raw=credential(req,SHOP), t=raw?await hash(raw):null;
+ if(t && await first(db,'SELECT 1 AS live FROM visitors WHERE token_hash=? AND expires>?',t,now())) return t;
+ if(!create) return null;
+ const val=hex(random(32)), token=await hash(val);
+ await run(db,'INSERT INTO visitors(token_hash,expires) VALUES(?,?)',token,now()+30*DAY);
+ cookies.push(cookie(SHOP,val,30*DAY)); return token;
+}
+const sellerView = r => r ? {slug:r.slug,name:r.name,arabic:r.arabic,city:r.city}:null;
+async function seller(db,req,need=false) {
+ const raw=credential(req,SELL);
+ const r=raw?await first(db,'SELECT s.slug,s.name,s.arabic,s.city FROM seller_sessions a JOIN sellers s ON s.slug=a.slug WHERE a.token_hash=? AND a.expires>?', await hash(raw),now()):null;
+ if(need && !r) fail(401,'Seller sign-in required.');
+ return r;
+}
+async function session(db,req,cookies,slug) {
+ const old=credential(req,SELL);
+ if(old) await run(db,'DELETE FROM seller_sessions WHERE token_hash=?',await hash(old));
+ const val=hex(random(32));
+ await run(db,'INSERT INTO seller_sessions(token_hash,slug,expires) VALUES(?,?,?)',await hash(val),slug,7*DAY+now());
+ cookies.push(cookie(SELL,val,7*DAY));
+}
+function loginId(v) {
+ const email=required(v,110,'email').toLowerCase();
+ if(!/^[a-z0-9][a-z0-9.+_-]{0,63}@(example\.(test|com|org|net)|athar\.test)$/.test(email))
+  fail(400,'Use a demo alias such as seller@example.test. Do not use a real email address.');
+ return hash('athar-seller:'+email);
+}
+function password(v) {
+ if(typeof v!=='string'||v.length<12||v.length>100||/[\p{Cc}]/u.test(v)) fail(400,'Use a dedicated demo password of 12–100 characters.');
+ return v;
+}
+const price = v => {
+ if (typeof v !== 'string' && typeof v !== 'number') fail(400,'Invalid price.');
+ if (!/^\d{1,6}(\.\d{1,2})?$/.test(String(v))) fail(400,'Use a valid AED price.');
+ const n=Math.round(Number(v)*100); if(n<1||n>10000000) fail(400,'Use a valid AED price.'); return n;
+};
+const requestCols = 'id,kind,slug,product,city,quantity,status,created';
+const slugFor = n => (n.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,35)||'seller')+'-'+id().slice(0,8);
+const isId = v => typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v);
+async function api(req, env, url) {
+ const db=env.DB; if(!db) fail(503,'Database not configured.');
+ const path=url.pathname, mode=req.method, cookies=[];
+ const ok=(out,status=200)=>json(out,status,cookies);
+ if (mode==='GET' && (path==='/api/health'||path==='/api/market')) await initDemo(db);
+ if(mode==='GET'&&path==='/api/health'){
+  await first(db,'SELECT slug FROM sellers LIMIT 1');
+  return ok({ok:true,database:'d1',demo:true});
+ }
+ if(mode==='GET'&&path==='/api/market'){
+  const rows=await all(db,'SELECT slug,name,arabic,city FROM sellers ORDER BY created,slug LIMIT 100');
+  const products=await all(db,'SELECT id,slug,name,arabic,price_cents FROM products ORDER BY name LIMIT 2000');
+  return ok({sellers:rows.map(s=>({...sellerView(s),products:products.filter(p=>p.slug===s.slug).map(p=>({id:p.id,name:p.name,arabic:p.arabic,price:p.price_cents/100}))})),cities:cityList.map(x=>x[0])});
+ }
+ if(mode==='GET'&&path==='/api/session'){
+  const [s,v]=await Promise.all([seller(db,req),shopper(db,req,cookies)]);
+  const f=v?await all(db,'SELECT slug FROM favorites WHERE visitor=? ORDER BY slug',v):[];
+  return ok({seller:sellerView(s),favorites:f.map(x=>x.slug)});
+ }
+ if(mode==='GET'&&path==='/api/requests'){
+  const v=await shopper(db,req,cookies);
+  return ok({requests:v?await all(db,`SELECT ${requestCols} FROM requests WHERE visitor=? ORDER BY created DESC LIMIT 200`,v):[]});
+ }
+ if(mode==='GET'&&path==='/api/crm'){
+  const s=await seller(db,req,true);
+  const [contacts,requests]=await Promise.all([
+   all(db,'SELECT id,name,note,followup,created,consented_at,revoked_at,consent_version FROM crm WHERE slug=? ORDER BY created DESC LIMIT 200',s.slug),
+   all(db,`SELECT ${requestCols} FROM requests WHERE slug=? ORDER BY created DESC LIMIT 200`,s.slug)]);
+  return ok({contacts:contacts.map(c=>({...c,consent:!c.revoked_at,revoked:Boolean(c.revoked_at),consentedAt:c.consented_at,revokedAt:c.revoked_at})),requests});
+ }
+ if(mode==='GET'&&path==='/api/impact'){
+  const [sellerCount,productCount,favoritesCount,byKind,byCity]=await Promise.all([
+   count(db,'SELECT COUNT(*) n FROM sellers'),count(db,'SELECT COUNT(*) n FROM products'),
+   count(db,'SELECT COUNT(*) n FROM favorites'),all(db,"SELECT kind,COUNT(*) n FROM requests WHERE status!='withdrawn' GROUP BY kind"),
+   all(db,"SELECT city,COUNT(*) AS count, SUM(quantity) AS quantity FROM requests WHERE kind='demand' AND status NOT IN ('withdrawn','declined') GROUP BY city ORDER BY count DESC,city")]);
+  const [orderCount,boxCount,demandCount]=['order','box','demand'].map(k=>byKind.find(x=>x.kind===k)?.n??0);
+  return ok({sellerCount,productCount,favoritesCount,requestCount:orderCount+boxCount+demandCount,orderCount,boxCount,demandCount,byCity,revenue:null,verifiedSales:null,demo:true});
+ }
+ if (!['POST','PATCH','DELETE'].includes(mode)) fail(404,'Not found.');
+ const data=await body(req,url);
+ if(mode==='POST'&&path==='/api/sellers/register'){
+  await limit(req,db,'register',12);
+  const login=await loginId(data.email), pw=password(data.password), name=required(data.name,80,'seller name'), arabic=optional(data.arabic,80,'Arabic name')||name, location=city(data.city), slug=slugFor(name);
+  const salt=hex(random(20)); const verifier=await derive(pw,salt);
+  const result=await run(db,'INSERT OR IGNORE INTO sellers(slug,name,arabic,city,login_hash,salt,password_hash) VALUES(?,?,?,?,?,?,?)',slug,name,arabic,location,login,salt,verifier);
+  if(!result.meta.changes) fail(409,'This demo account is unavailable.');
+  await session(db,req,cookies,slug); return ok({seller:{slug,name,arabic,city:location}},201);
+ }
+ if(mode==='POST'&&path==='/api/sellers/login'){
+  await limit(req,db,'login',30);
+  const login=await loginId(data.email),pw=password(data.password);
+  const record=await first(db,'SELECT slug,name,arabic,city,salt,password_hash FROM sellers WHERE login_hash=?',login);
+  const verifier=await derive(pw,record?.salt??'d14abfad467ebdc488283b0c1512989b83726fc9');
+  if(!equal(verifier,record?.password_hash??'0'.repeat(64)) || !record) fail(401,'Email or password not recognized.');
+  await session(db,req,cookies,record.slug); return ok({seller:sellerView(record)});
+ }
+ if(mode==='POST'&&path==='/api/sellers/logout'){
+  const raw=credential(req,SELL);
+  if(raw)await run(db,'DELETE FROM seller_sessions WHERE token_hash=?',await hash(raw));
+  cookies.push(cookie(SELL,'',0)); return ok({ok:true});
+ }
+ if(mode==='POST'&&path==='/api/products'){
+  const s=await seller(db,req,true);
+  const n=required(data.name,100,'product name'),ar=optional(data.arabic,100,'Arabic product name')||n,p=price(data.price), product=id();
+  if(await count(db,'SELECT COUNT(*) n FROM products WHERE slug=?',s.slug)>=40) fail(409,'Demo storefront product limit reached.');
+  await run(db,'INSERT INTO products(id,slug,name,arabic,price_cents) VALUES(?,?,?,?,?)',product,s.slug,n,ar,p);
+  return ok({product:{id:product,name:n,arabic:ar,price:p/100}},201);
+ }
+ if(mode==='POST'&&path==='/api/favorites'){
+  await limit(req,db,'favorite',80);
+  const slug=required(data.slug,90,'seller');
+  if(typeof data.enabled!=='boolean') fail(400,'Choose favorite or remove.');
+  if(!await first(db,'SELECT 1 AS present FROM sellers WHERE slug=?',slug)) fail(404,'Seller not found.');
+  const v=await shopper(db,req,cookies,data.enabled);
+  if(v&&data.enabled) await run(db,'INSERT OR IGNORE INTO favorites(visitor,slug) VALUES(?,?)',v,slug);
+  if(v&&!data.enabled) await run(db,'DELETE FROM favorites WHERE visitor=? AND slug=?',v,slug);
+  return ok({ok:true,favorites:v?(await all(db,'SELECT slug FROM favorites WHERE visitor=? ORDER BY slug',v)).map(x=>x.slug):[]});
+ }
+ if(mode==='POST'&&path==='/api/requests'){
+  await limit(req,db,'request',30);
+  if(!kindSet.has(data.kind))fail(400,'Unknown request type.');
+  if(data.consent!==true)fail(400,'Explicit demo consent is required.');
+  const slug=required(data.slug,90,'seller'),product=required(data.product,90,'product'),location=city(data.city),qty=Number(data.quantity);
+  if(!['string','number'].includes(typeof data.quantity)||!Number.isInteger(qty)||qty<1||qty>100)fail(400,'Choose a quantity from 1 to 100.');
+  if(!await first(db,'SELECT 1 AS present FROM products WHERE slug=? AND id=?',slug,product)) fail(404,'Product not found for this seller.');
+  const visitor=await shopper(db,req,cookies,true), requestId=id();
+  await run(db,'INSERT INTO requests(id,visitor,slug,product,kind,city,quantity,consent_version) VALUES(?,?,?,?,?,?,?,?)',requestId,visitor,slug,product,data.kind,location,qty,CONSENT);
+  const request=await first(db,`SELECT ${requestCols} FROM requests WHERE id=?`,requestId);
+  return ok({id:requestId,request},201);
+ }
+ if(mode==='PATCH'&& /^\/api\/requests\/[^/]+$/.test(path)){
+  const requestId=path.split('/').pop(), visitor=await shopper(db,req,cookies);
+  if(!visitor || !isId(requestId) || data.revoke!==true)fail(404,'Request not found.');
+  const r=await run(db,"UPDATE requests SET status='withdrawn',consent_version=NULL WHERE id=? AND visitor=?",requestId,visitor);
+  if(!r.meta.changes)fail(404,'Request not found.');
+  return ok({ok:true,status:'withdrawn'});
+ }
+ if(mode==='POST'&&path==='/api/crm'){
+  const s=await seller(db,req,true);
+  if(data.consent!==true) fail(400,'Explicit demo consent is required.');
+  const name=required(data.name,70,'demo alias'),note=optional(data.note,300,'note'),when=followup(data.followup),contactId=id();
+  if(await count(db,'SELECT COUNT(*) n FROM crm WHERE slug=?',s.slug)>=200) fail(409,'Demo contact limit reached.');
+  await run(db,'INSERT INTO crm(id,slug,name,note,followup,consent_version) VALUES(?,?,?,?,?,?)',contactId,s.slug,name,note,when,CONSENT);
+  return ok({id:contactId},201);
+ }
+ if(mode==='PATCH'&& /^\/api\/crm\/[^/]+$/.test(path)){
+  const s=await seller(db,req,true),contactId=path.split('/').pop();
+  if(!isId(contactId)) fail(404,'Contact not found.');
+  if(data.revoke===true){
+   const r=await run(db,"UPDATE crm SET name='[withdrawn]',note='',followup='',consent_version=NULL,revoked_at=? WHERE slug=? AND id=? AND revoked_at IS NULL",stamp(),s.slug,contactId);
+   if(!r.meta.changes) fail(404,'Active contact not found.'); return ok({ok:true});
+  }
+  if(!Object.hasOwn(data,'note')&&!Object.hasOwn(data,'followup')) fail(400,'Nothing to update.');
+  const note=Object.hasOwn(data,'note')?optional(data.note,300,'note'):null, when=Object.hasOwn(data,'followup')?followup(data.followup):null;
+  const r=await run(db,'UPDATE crm SET note=COALESCE(?,note),followup=COALESCE(?,followup) WHERE slug=? AND id=? AND revoked_at IS NULL',note,when,s.slug,contactId);
+  if(!r.meta.changes) fail(404,'Active contact not found.'); return ok({ok:true});
+ }
+ if(mode==='POST'&&path==='/api/request-status'){
+  const s=await seller(db,req,true),requestId=data.id;
+  if(!isId(requestId)) fail(404,'Request not found.');
+  if(!statusSet.has(data.status)) fail(400,'Unknown status.');
+  const r=await run(db,"UPDATE requests SET status=? WHERE id=? AND slug=? AND status!='withdrawn'",data.status,requestId,s.slug);
+  if(!r.meta.changes) fail(404,'Active request not found.'); return ok({ok:true,status:data.status});
+ }
+ if(mode==='POST'&&path==='/api/marketing'){
+  await limit(req,db,'marketing',60);
+  const product=required(data.product,100,'product');
+  const tone=optional(data.tone,30,'tone').toLowerCase(), isAr=data.language==='ar';
+  const formal=['formal','professional','premium','رسمي'].includes(tone);
+  const message=isAr?(formal?`اكتشف ${product} لدى منتجي الظفرة. استعرض التفاصيل وسجّل اهتمامك بالطلب القادم بعد المهرجان.`:`اشتقت لليوا؟ خلّي زيارتك تستمر مع ${product}. احفظ المنتج وجرّب طلبه مرة ثانية من البائع المحلي.`):(formal?`Discover ${product} from an Al Dhafra seller. View the details and register interest for a future order after the festival.`:`Missing Liwa? Keep the visit going with ${product}. Save the product and request it again from a local seller.`);
+  return ok({message,text:message,copy:message,mode:'rules',model:false,notice:isAr?'نص مقترح بقوالب محلية، دون نموذج ذكاء اصطناعي.':'Template-based draft; no generative model or external messaging.'});
+ }
+ fail(404,'Not found.');
+}
+export default {
+ async fetch(req, env) {
+  try {
+   const url=new URL(req.url);
+   if(url.pathname.startsWith('/api/'))return await api(req,env,url);
+   if(!['GET','HEAD'].includes(req.method))return json({error:'Method not allowed.'},405);
+   if(url.pathname==='/qr'){
+    const slug=url.searchParams.get('slug');
+    if(!/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(slug??''))return json({error:'Invalid seller slug.'},400);
+    if(!env.DB)fail(503,'Database not configured.');
+    await initDemo(env.DB);
+    if(!await first(env.DB,'SELECT slug FROM sellers WHERE slug=?',slug))return json({error:'Seller not found.'},404);
+    const target=new URL('/?seller='+encodeURIComponent(slug),url.origin).href;
+    return new Response(req.method==='HEAD'?null:qrSvg(target),{headers:{'content-type':'image/svg+xml; charset=utf-8',
+     'cache-control':'public,max-age=300','x-content-type-options':'nosniff','content-security-policy':"default-src 'none'; sandbox"}});
+   }
+   const isPage=url.pathname==='/'||url.pathname==='/index.html';
+   const ext=isPage?'html':url.pathname.split('.').at(-1);
+   const data=Object.hasOwn(assets,url.pathname)?assets[url.pathname]:isPage?(assets['/index.html']??assets['/']):null;
+   if(typeof data!=='string') return json({error:'Not found.'},404);
+   const mime={html:'text/html',js:'text/javascript',mjs:'text/javascript',css:'text/css',svg:'image/svg+xml',json:'application/json',txt:'text/plain'}[ext]??'text/plain';
+   return new Response(req.method==='HEAD'?null:data,{headers:{
+    'content-type':mime+'; charset=utf-8','cache-control':isPage?'no-store':'public,max-age=300',
+    'referrer-policy':'no-referrer','x-content-type-options':'nosniff','x-frame-options':'DENY',
+    'permissions-policy':'geolocation=(), microphone=(), camera=()',
+    'content-security-policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+   }});
+  } catch(e) {
+   return e instanceof Http?json({error:e.message},e.status):json({error:'Unable to complete this request.'},500);
+  }
+ }
+};

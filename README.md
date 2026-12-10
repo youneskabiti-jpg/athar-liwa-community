@@ -1,1 +1,45 @@
-# athar-liwa-community
+# ATHAR 365 | أثر
+
+Independent bilingual Community Track demo for Tatweer Hackathon, Liwa, Al Dhafra.
+The supplied ATHAR CRM MVP inspired the Liwa seller catalog, digital passport and
+seller follow-up flow. This edition replaces the browser-only CRM store with a
+separate, database-backed Worker. It is independent of KBT ERP.
+
+## Run and verify
+
+Require Node.js 24+. No npm dependencies are needed. Run `npm test` to build the
+Cloudflare Worker and run the API integration tests with real SQLite through a
+D1-compatible test adapter. The Cloudflare D1 production binding is named `DB`.
+The schema migration is `drizzle/0000_athar.sql`; demo seed rows are fixed and
+kept out of the schema migration. `npm run build` emits `dist/server/index.js`.
+If deploying to ChatGPT Sites, provision a new Site and set your own project ID
+and the named D1 binding in `.openai/hosting.json`. This is not a GitHub Pages
+static app.
+
+## Demo workflows
+
+- Market: browse fictional Liwa sellers, open a dedicated storefront and create a test seller and product.
+- CRM: seller sign-in, add a fictional contact with explicit consent, edit follow-up, and withdraw consent. Only the owning seller can access its CRM.
+- Passport: favorite a seller and generate a QR code for their public storefront.
+- Box and Demand: request a monthly box or join city-based demand. Seller can review requests; no subscription billing or complete order fulfillment.
+- Marketing: local templates produce Arabic/English suggestions. No generative AI provider, credentials or automatic outbound messages.
+- Impact: aggregate demo activity and stated demand. Requests are not sales, revenue or environmental savings.
+
+Use reserved example email domains and dedicated demo passwords. Do not enter
+real names, contact details, sales or payment information. This demo is not a
+production customer database. Participation consent for a live pilot, external
+seller verification, billing, real-world evidence, automated delivery and
+message channels are outside the public demo.
+
+## Submission
+
+See [the English plan](SUBMISSION-PLAN.txt). The public source repository is
+separate from any Git repository assigned by the organizers. Follow instructions
+in your Tatweer dashboard for the official submission. Never upload live
+customer data, private access links or credentials.
+
+## QR dependency
+
+The bundled QR algorithm is derived from the MIT-licensed Kazuhiko Arase QR
+implementation as distributed by qrcode-terminal. Third-party attribution and
+license text are in `vendor/qrcode`.

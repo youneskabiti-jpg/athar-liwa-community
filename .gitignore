@@ -1,0 +1,7 @@
+dist/
+assets.mjs
+.athar-local.sqlite*
+.env*
+*.tgz
+*.zip
+node_modules/

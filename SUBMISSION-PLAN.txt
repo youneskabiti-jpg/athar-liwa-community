@@ -1,0 +1,8 @@
+ATHAR 365 | One Visit, Lasting Impact
+Track: Community | Place: Liwa, Al Dhafra
+
+Festival visitors discover local producers, but it can be difficult to find the same seller and buy from them again once the event ends. ATHAR gives a producer a storefront and a seller QR visitors can save at the stall. At home, visitors can find that producer again, request a repeat order or a monthly box, or join a city-based group request. Sellers manage requests and consented follow-ups from their own workspace.
+
+Our first pilot focuses on one Liwa producer and at least two real participants. We will ask each visitor to scan or open a seller link, save the seller, and submit a repeat-purchase request without help. We will log completion, time, problems, and consent. We will then check whether the producer can see and respond to those requests. Requests and test data are not sales; actual confirmed transactions and seller revenue will be reported separately if observed.
+
+Prototype deliverables: bilingual web app, Git source with deployment instructions, screenshots, and an anonymized test record. The public demo uses fictional sellers and contacts and does not collect payments or send automatic messages. Our success measure is how many visitors can reconnect with the same seller and take a concrete next step after leaving Liwa.
