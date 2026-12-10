@@ -231,7 +231,7 @@
     if(!st.contactRows.length) return empty(tr('No customer records for this account.','لا توجد سجلات عملاء لهذا الحساب.'));
     return st.contactRows.map(c=>{
       const isRevoked = c.consent===false||Number(c.consent)===0||c.revoked||c.revoked_at||c.status==='revoked';
-      return `<article class="record"><strong>${html(c.name)}</strong> <span class="badge ${isRevoked?'declined':'accepted'}">${isRevoked?tr('Consent withdrawn','سُحبت الموافقة'):tr('Consent recorded','الموافقة مسجّلة')}</span>${contactHistory(c)}${isRevoked?'':`<details class="reveal"><summary>${tr('Edit follow-up','عدّل المتابعة')}</summary><form data-form="crm-edit" data-id="${html(c.id)}">${input(tr('Follow-up date','تاريخ المتابعة'),'followup','','date',datePart(c.followup||c.followup_date))}${textarea(tr('Note (fictional only)','ملاحظة وهمية فقط'),'note','maxlength="300"',c.note||'')}${submit(tr('Update','حدّث'),'alt small')}</form></details>${btn(tr('Withdraw consent','اسحب الموافقة'),'danger small',`data-revoke="${html(c.id)}"`) }`}</article>`;
+      return `<article id="followup-${html(c.id)}" class="record"><strong>${html(c.name)}</strong> <span class="badge ${isRevoked?'declined':'accepted'}">${isRevoked?tr('Consent withdrawn','سُحبت الموافقة'):tr('Consent recorded','الموافقة مسجّلة')}</span>${contactHistory(c)}${isRevoked?'':`<details class="reveal"><summary>${tr('Edit follow-up','عدّل المتابعة')}</summary><form data-form="crm-edit" data-id="${html(c.id)}">${input(tr('Follow-up date','تاريخ المتابعة'),'followup','','date',datePart(c.followup||c.followup_date))}${textarea(tr('Note (fictional only)','ملاحظة وهمية فقط'),'note','maxlength="300"',c.note||'')}${submit(tr('Update','حدّث'),'alt small')}</form></details>${btn(tr('Withdraw consent','اسحب الموافقة'),'danger small',`data-revoke="${html(c.id)}"`) }`}</article>`;
     }).join('');
   }
   function crm(){
@@ -278,9 +278,14 @@
     const forecast=!sellerSide?'':f?.status==='estimate'?'<p><strong>'+tr('Estimate only:','تقدير فقط:')+'</strong> '+number(f.estimate)+' '+tr('demo requests next week, not sales.','طلبات تجريبية الأسبوع المقبل، لا مبيعات.')+'</p>':'<p>'+tr('No forecast yet: at least 8 fully observed weeks and 24 eligible requests are required.','لا توقع بعد: نحتاج ثمانية أسابيع كاملة و٢٤ طلبًا مؤهلًا على الأقل.')+'</p>';
     const weeks=(Array.isArray(data.weekly)?data.weekly:[]).map(w=>html(w.weekOf)+' · '+html(number(w.requests))).join('<br>');
     const actions=(Array.isArray(data.recommendations)?data.recommendations:[]).map(a=>'<li>'+html(tr(a.en,a.ar))+'</li>').join('');
+    const followups=sellerSide?(data.privateWorklist?.contacts||[]).map(row=>{
+      const c=st.contactRows.find(c=>c.id===row.id&&c.consent&&!c.revoked);
+      return c?'<li><a href="#followup-'+html(c.id)+'">'+html(c.name)+'</a> · '+html(datePart(row.followup))+'</li>':'';
+    }).join(''):'';
+    const work=followups?'<h3>'+tr('Consented follow-ups to review','متابعات بالموافقة تحتاج مراجعة')+'</h3><ul>'+followups+'</ul>':'';
     return box(tr(sellerSide?'Business insights':'Economic intelligence',sellerSide?'تحليلات نشاط البائع':'تحليل الأثر الاقتصادي'),
       stats+'<p>'+tr('Verified sales, revenue, customer satisfaction and economic impact have not been measured.','لم تُقَس المبيعات والإيرادات ورضا العملاء والأثر الاقتصادي الفعلي.')+'</p>'+forecast+
-      (actions?'<ul>'+actions+'</ul>':'')+(weeks?'<details class="reveal"><summary>'+tr('Weekly demo request counts','الطلبات التجريبية حسب الأسبوع')+'</summary><p>'+weeks+'</p></details>':'')+
+      (actions?'<ul>'+actions+'</ul>':'')+work+(weeks?'<details class="reveal"><summary>'+tr('Weekly demo request counts','الطلبات التجريبية حسب الأسبوع')+'</summary><p>'+weeks+'</p></details>':'')+
       btn(tr('Open ATHAR AI','افتح ذكاء أثر'),'alt','data-tour="ai"'));
   }
   function aiView(){
@@ -290,7 +295,9 @@
     const target=document.getElementById?.('athar-ai-mount');
     if(!target)return;
     try{
-      const [{mountAtharAI},{runAtharModel}]=await Promise.all([import('/ai-ui.mjs'),import('/athar-ai-model.mjs')]);
+      const [{mountAtharAI},{runAtharModel},modelHealth]=await Promise.all([
+        import('/ai-ui.mjs'),import('/athar-ai-model.mjs'),api('ai/health').catch(()=>null)
+      ]);
       if(!target.isConnected)return;
       target.removeAttribute('aria-busy');
       const go=async (p,mode,city)=>{
@@ -302,9 +309,9 @@
       aiUnmount=mountAtharAI(target,{language:st.lang,cities:st.cities,seller:st.seller,contacts:st.contactRows,
         api:async(path,method,data)=>{const v=await api(path,method,data);if(path==='ai/recommend')st.aiCity=v.filters?.city;return v;},
         onProduct:p=>go(p,'product'),onBox:p=>go(p,'box'),onDemand:(p,city)=>go(p,'demand',city),onSellerInsights:()=>openPage('crm'),
-        generate:async payload=>runAtharModel(payload,{
+        generate:modelHealth?.generationEnabled&&modelHealth?.runtime?async payload=>runAtharModel(payload,{
           onProgress:n=>{const el=document.getElementById('athar-model-progress');if(el)el.textContent=n>0&&n<100?tr('Downloading model: ','تحميل النموذج: ')+n+'%':'';}
-        })
+        }):undefined
       });
     }catch{if(target.isConnected)target.textContent=tr('AI tools could not load. The marketplace remains available.','تعذّر تحميل أدوات الذكاء. يظل السوق متاحًا.');}
   }

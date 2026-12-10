@@ -95,7 +95,7 @@ async function handle(req,res,settings,db,selfPort){
   if(official&&serveAiRuntime(method,url,res,settings))return;
   if(official&&method==='GET'&&url.pathname==='/api/ai/health'){
    const sha=process.env.RAILWAY_GIT_COMMIT_SHA??'';
-   const body=JSON.stringify({ok:true,revision:/^[0-9a-f]{40}$/.test(sha)?sha:null,model:'local-optional',
+   const body=JSON.stringify({ok:true,revision:/^[0-9a-f]{40}$/.test(sha)?sha:null,model:'local-optional',generationEnabled:process.env.ATHAR_AI_GENERATION==='verified-beta',
     runtime:existsSync(fileURLToPath(new URL('../node_modules/@wllama/wllama/esm/wasm/wllama.wasm',import.meta.url)))});
    res.writeHead(200,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff',
     ...(settings.origin?{'strict-transport-security':'max-age=31536000'}:{})});

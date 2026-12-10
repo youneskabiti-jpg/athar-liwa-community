@@ -184,7 +184,7 @@ export function mountAtharAI(element, options) {
   finally{if(active){generateButton.disabled=false;task.disabled=false;contact.disabled=false;consent.disabled=false;}}
  });
  const shopperPanel=panel(tr('Shopping assistant','مساعد التسوق'),help(tr('Recommendations use the live demo catalog. Listed prices are examples.','التوصيات تستند إلى السوق التجريبي الحالي. الأسعار المعروضة أمثلة.')),shoppingForm,shoppingStatus,rows);
- const draftPanel=panel(tr('Marketing studio','مساعد التسويق'), typeof generate!=='function'?help(tr('A real model is needed for generation.','توليد النص يتطلب نموذج ذكاء اصطناعي حقيقي.')):null,writing,generationStatus,draft);
+ const draftPanel=panel(tr('Marketing studio','مساعد التسويق'), typeof generate!=='function'?help(tr('On-device generation is not enabled in this beta. The separate Marketing templates tab remains available.','التوليد على الجهاز غير مفعّل في هذه النسخة. تبويب قوالب التسويق المنفصل متاح.')):null,typeof generate==='function'?writing:null,generationStatus,draft);
  const sellerRegion=typeof onSellerInsights==='function'||seller?panel(tr('Seller insights','رؤى للبائع'),
   help(tr('Review requests and follow-up opportunities. Request activity is not verified sales.','راجع الطلبات وفرص المتابعة. نشاط الطلبات لا يُعد مبيعات محققة.')),
   typeof onSellerInsights==='function'?btn(seller?tr('View seller insights','عرض رؤى البائع'):tr('Open seller workspace','افتح مساحة البائع'),()=>follow(onSellerInsights)):null,
