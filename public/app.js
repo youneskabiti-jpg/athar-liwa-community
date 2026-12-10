@@ -12,7 +12,7 @@
   try { storedLanguage = localStorage.getItem('athar-language'); } catch {}
   const st = {view:'market',cities:['Liwa','Mezairaa','Madinat Zayed','Ghayathi','Ruwais','Mirfa','Sila','Abu Dhabi','Dubai','Al Ain','Sharjah','Other'],lang:storedLanguage === 'ar' ? 'ar' : 'en',market:[],seller:null,
               favorites:[],contactRows:[],sellerRows:[],requests:[],impact:{},selection:qs.get('seller'),
-              selectedProduct:qs.get('product'),marketing:'',fatal:false,detailError:'',openedRequest:null,query:'',category:'all',boxDraft:null};
+              selectedProduct:qs.get('product'),marketing:'',fatal:false,detailError:'',openedRequest:null,query:'',category:'all',boxDraft:null,demandDraft:null,crmDraft:null,marketingDemo:null,demoSeller:false};
   let toastTimer;
   const tr = (en,ar) => st.lang === 'ar' ? ar : en;
   const title = a => tr(a[0],a[1]);
@@ -63,7 +63,7 @@
   }
   async function getSession() {
     const s = await api('session');
-    st.seller=s.seller || null; st.favorites=Array.isArray(s.favorites)?s.favorites:[];
+    st.seller=s.seller || null; st.demoSeller=Boolean(s.seller?.demo||s.demo); st.favorites=Array.isArray(s.favorites)?s.favorites:[];
   }
   async function getMarket() {
     const data=await api('market'); st.market=data.sellers || []; if(Array.isArray(data.cities)&&data.cities.length)st.cities=data.cities;
@@ -146,11 +146,21 @@
   function marketView(){
     const selected=st.market.find(s=>s.slug===st.selection);
     const hero=`<section class="hero market-hero"><div class="hero-copy"><div class="kicker">${tr('Al Dhafra · Community marketplace','الظفرة · سوق مجتمعي')}</div><h1>${tr('Take Liwa<br><span>home.</span>','خذ من ليوا<br><span>أثرًا يبقى.</span>')}</h1><p>${tr('Discover local makers and keep buying from them long after the festival.','تعرّف على المنتجين المحليين وواصل الطلب منهم بعد المهرجان.')}</p><a class="hero-link" href="#market-stores">${tr('Shop Al Dhafra','تسوّق من الظفرة')} ↘</a></div>${art}</section>`;
+    const shortcuts=demoShortcuts();
     const order=st.openedRequest?`<section class="panel quick-request" id="order-form" tabindex="-1"><div class="inline between"><h2>${tr('Request a repeat purchase','اطلب شراءً جديدًا')}</h2>${btn(tr('Close','إغلاق'),'outline small','data-close-order="1"')}</div><p class="muted">${tr('Log an expression of interest. It is not a sale or a payment.','سجّل اهتمامك. لا يُعد هذا بيعًا أو دفعًا.')}</p>${requestForm('order',st.openedRequest)}</section>`:'';
     const content=selected ? btn(tr('← All products','عرض كل المنتجات'),'outline small','data-all="1"')+order+sellerTile(selected,true) :
       header(tr('01 · Market','٠١ · السوق'),tr('Made in Al Dhafra','من صنع أهل الظفرة'),tr('Browse local products. Images are AI-generated illustrations; sellers and prices are examples.','تصفّح المنتجات المحلية. الصور توضيحية مولّدة بالذكاء الاصطناعي؛ البائعون والأسعار أمثلة تجريبية.'),'h2')+
       order+controls()+`<div id="catalog-results">${catalogResults()}</div>`;
-    return (selected?'':hero)+demo()+`<section id="market-stores">${content}</section>`;
+    return (selected?'':hero+shortcuts)+demo()+`<section id="market-stores">${content}</section>`;
+  }
+  function demoShortcuts(){
+    const modules=[
+      ['crm','01',tr('Seller CRM','علاقات العملاء'),tr('Try a private workspace','جرّب مساحة بائع خاصة')],
+      ['marketing','02',tr('Marketing','التسويق'),tr('Draft in both languages','أنشئ مسودة باللغتين')],
+      ['demand','03',tr('City demand','طلبات المدن'),tr('Try a group request','جرّب طلبًا جماعيًا')],
+      ['impact','04',tr('Impact','الأثر'),tr('Read live and sample figures','اقرأ الأرقام الحية والمثال')]
+    ];
+    return `<section class="demo-shortcuts" aria-label="${tr('Quick tour','جولة سريعة')}">${modules.map(([id,num,label,desc])=>`<button type="button" class="tour-tile" data-tour="${id}"><span class="tour-num" aria-hidden="true">${num}</span><span><strong>${html(label)}</strong><small>${html(desc)}</small></span></button>`).join('')}</section>`;
   }
   const status = x => ({
     pending:tr('Pending','قيد المراجعة'), new:tr('New','جديد'), accepted:tr('Accepted','مقبول'), contacted:tr('Contacted','تم التواصل'),
@@ -161,7 +171,7 @@
   function requestLabel(r) {
     const seller=st.market.find(s=>s.slug===(r.slug || r.seller_slug));
     const p=seller?.products?.find(p=>String(p.id)===String(r.product));
-    return p?display(p):(r.product_name || r.productName || r.product || tr('General request','طلب عام'));
+    return p?display(p):(r.product_name || r.productName || (st.demoSeller&&st.seller?.slug===r.slug?tr('Sample Khalas dates','تمر خلاص تجريبي'):r.product) || tr('General request','طلب عام'));
   }
   function requestRows(requests, isSeller=false){
     return requests.map(r=>`<article class="record"><strong>${html(requestLabel(r))}</strong> <span class="badge ${html(r.status||'pending')}">${html(status(r.status))}</span><p>${html(tr(r.kind==='box'?'Monthly box':r.kind==='demand'?'City demand':'Repeat order',r.kind==='box'?'صندوق شهري':r.kind==='demand'?'طلب جماعي':'شراء متكرر'))} · ${html(cit(r.city))} · ${number(r.quantity||1)} ${tr('unit(s)','وحدة')}${datePart(r.created)?' · '+html(datePart(r.created)):''}</p>${isSeller&&['pending','new','contacted','accepted','confirmed'].includes(r.status||'pending')?`<div class="inline">${btn(tr('Accept','قبول'),'alt small',`data-request-id="${html(r.id)}" data-status="accepted"`)}${btn(tr('Decline','رفض'),'danger small',`data-request-id="${html(r.id)}" data-status="declined"`)}</div>`:!isSeller&&r.status!=='withdrawn'?`<div class="inline">${btn(tr('Withdraw consent','اسحب الموافقة'),'outline small',`data-withdraw="${html(r.id)}"`)}</div>`:''}</article>`).join('');
@@ -183,7 +193,8 @@
     if(!selected) return empty(tr('No seller products are listed yet.','لم تُطرح منتجات بعد.'));
     const cities=st.cities;
     const products=s=>s.products.filter(requestable).map(p=>opt(p.id,display(p),String(init.product)===String(p.id))).join('');
-    return `<form data-form="request" data-kind="${html(kind)}">${select(tr('Seller','البائع'),'slug',sellers.map(s=>opt(s.slug,display(s),s.slug===selected.slug)).join(''))}${select(tr('Product','المنتج'),'product',products(selected))}${select(tr('Your city','مدينتك'),'city',cities.map(c=>opt(c,cit(c))).join(''))}${input(kind==='box'?tr('Boxes per month','عدد الصناديق شهريًا'):tr('Quantity','الكمية'),'quantity','required min="1" max="100" step="1"','number','1')}${checkbox(tr('I consent to storing this anonymous demo request on this site. No payment or message.','أوافق على حفظ الطلب التجريبي المجهول على هذا الموقع، بدون دفع أو إرسال رسالة.'))}${submit(tr('Save demo request','احفظ الطلب التجريبي'))}</form>`;
+    const example=init.example?`<p class="sample-ready" role="status">${tr('Example filled in. Review it, then select consent and Save only if you want to post this demo request.','تمت تعبئة المثال. راجعه ثم اختر الموافقة والحفظ فقط إذا أردت تسجيل طلب تجريبي.')}</p>`:'';
+    return `<form data-form="request" data-kind="${html(kind)}">${select(tr('Seller','البائع'),'slug',sellers.map(s=>opt(s.slug,display(s),s.slug===selected.slug)).join(''))}${select(tr('Product','المنتج'),'product',products(selected))}${example}${select(tr('Your city','مدينتك'),'city',cities.map(c=>opt(c,cit(c),c===init.city)).join(''))}${input(kind==='box'?tr('Boxes per month','عدد الصناديق شهريًا'):tr('Quantity','الكمية'),'quantity','required min="1" max="100" step="1"','number',String(init.quantity||1))}${checkbox(tr('I consent to storing this anonymous demo request on this site. No payment or message.','أوافق على حفظ الطلب التجريبي المجهول على هذا الموقع، بدون دفع أو إرسال رسالة.'))}${submit(tr('Save demo request','احفظ الطلب التجريبي'))}</form>`;
   }
   function demandGroups() {
     const rows=st.impact.byCity || st.impact.demandByCity || st.impact.demand_by_city || st.impact.cities || [];
@@ -192,15 +203,17 @@
   }
   function requestsPage(kind) {
     const isBox = kind==='box';
+    const example=`<section class="sample-strip"><div><strong>${isBox?tr('Try the box example','جرّب مثال الصندوق'):tr('Try a Dubai group request','جرّب طلبًا جماعيًا لدبي')}</strong><p>${isBox?tr('Fill one monthly box. Nothing is booked.','عبّئ مثال صندوق شهري واحد. لا يتم حجز شيء.'):tr('Fill two units of Khalas dates for Dubai. It will not submit anything.','عبّئ وحدتين من تمر الخلاص لدبي. لن يُرسل أي طلب.')}</p></div>${btn(tr('Use example','استخدم المثال'),'alt',`data-request-example="${kind}"`)}</section>`;
     return header(isBox?tr('03 · Box','٠٣ · الصندوق'):tr('04 · Demand','٠٤ · طلبات المدن'),isBox?tr('Monthly maker box','صندوق المنتجين الشهري'):tr('Collective orders by city','طلبات جماعية حسب المدينة'),
       isBox?tr('Tell one maker how many boxes interest you each month. Requests are not subscriptions or charges.','أبلغ المنتج بعدد الصناديق المطلوبة شهريًا. الطلب مجرد اهتمام وليس اشتراكًا أو دفعة.')
       :tr('Group demand by city, so makers can decide if a local batch makes sense.','تجميع الطلبات حسب المدينة يساعد المنتج على اتخاذ قرار تخصيص دفعة للمنطقة.'))+demo()+
-      `<div class="pair">${box(tr('New demo request','طلب تجريبي جديد'),requestForm(kind,isBox?st.boxDraft||{}:{}))}${box(tr('Your requests','طلباتك'),requestSection(st.requests.filter(r=>r.kind===kind))+(isBox?'':`<h3>${tr('Collective demand','إجمالي الطلب الجماعي')}</h3>${demandGroups()}`))}</div>`;
+      `<div class="pair">${box(tr('New demo request','طلب تجريبي جديد'),example+requestForm(kind,(isBox?st.boxDraft:st.demandDraft)||{}))}${box(tr('Your requests','طلباتك'),requestSection(st.requests.filter(r=>r.kind===kind))+(isBox?'':`<h3>${tr('Collective demand','إجمالي الطلب الجماعي')}</h3>${demandGroups()}`))}</div>`;
   }
   const sellerFields=() => input(tr('Demo email','بريد تجريبي'),'email','required maxlength="150" autocomplete="username" placeholder="seller@example.test"','email')+
     input(tr('Password','كلمة المرور'),'password','required minlength="12" maxlength="100" autocomplete="current-password"','password');
   function sellerLogin(){
-    return `<div class="pair">${box(tr('Seller sign in','دخول البائع'),`<form data-form="login">${sellerFields()}${submit(tr('Sign in','سجّل الدخول'))}</form>`)}
+    const quick=`<section class="sample-strip sample-feature"><div><span class="kicker">${tr('Private walkthrough','جولة خاصة')}</span><h2>${tr('Try the seller demo','جرّب مساحة البائع')}</h2><p>${tr('Open a private fictional seller workspace without making an account or using your real data.','افتح مساحة بائع وهمية خاصة دون إنشاء حساب أو إدخال بياناتك الحقيقية.')}</p></div>${btn(tr('Try seller demo','جرّب البائع التجريبي'),'', 'data-seller-demo="1"')}</section>`;
+    return quick+`<div class="pair">${box(tr('Seller sign in','دخول البائع'),`<form data-form="login">${sellerFields()}${submit(tr('Sign in','سجّل الدخول'))}</form>`)}
      ${box(tr('Create a demo seller','أنشئ حساب بائع تجريبي'),`<p class="muted">${tr('Use a unique fictional email like liwa-maker@example.test, and a new test password.','استخدم بريدًا وهميًا فريدًا مثل liwa-maker@example.test وكلمة مرور تجريبية جديدة.')}</p><form data-form="register">${sellerFields().replace('current-password','new-password')}${input(tr('Store name (English)','اسم المتجر بالإنجليزي'),'name','required maxlength="80"')}${input(tr('Store name (Arabic)','اسم المتجر بالعربي'),'arabic','required maxlength="80" lang="ar"')}${select(tr('City','المدينة'),'city',st.cities.map(c=>opt(c,cit(c))).join(''))}${submit(tr('Create seller account','أنشئ حساب بائع'))}</form>`)}</div>`;
   }
   function contactHistory(c){
@@ -221,11 +234,14 @@
   function crm(){
     const intro=header(tr('05 · CRM','٠٥ · علاقات العملاء'),tr('Seller workspace','مساحة البائع'),tr('Manage your storefront, requests, fictional contacts and follow-up. Only this seller can access its records.','أدر متجرك، طلباتك، والعملاء الوهميين ومتابعتهم. لا يصل إلى سجلاتك إلا بائع هذا المتجر.'))+demo();
     if(!st.seller) return intro+sellerLogin();
-    return intro+`<div class="panel inline between"><div><strong>${html(display(st.seller))}</strong><span class="loc">${html(cit(st.seller.city))}</span></div>${btn(tr('Sign out','سجّل الخروج'),'outline','data-logout="1"')}</div><br><div class="pair">${box(tr('Add storefront product','أضف منتجًا للمتجر'),`<form data-form="product">${input(tr('Product name (English)','اسم المنتج بالإنجليزي'),'name','required maxlength="100"')}${input(tr('Product name (Arabic)','اسم المنتج بالعربي'),'arabic','required maxlength="100" lang="ar"')}${input(tr('Price (AED)','السعر بالدرهم'),'price','required min="0.01" max="100000" step="0.01"','number')}${select(tr('Category','الفئة'),'category',Object.keys(categories).filter(k=>k!=='all').map(k=>opt(k,title(categories[k]))).join(''))}${select(tr('Availability','التوفر'),'availability',['available','limited','unavailable'].map(k=>opt(k,availability({availability:k}))).join(''))}${textarea(tr('Description (English)','الوصف بالإنجليزي'),'description','maxlength="220"')}${textarea(tr('Description (Arabic)','الوصف بالعربي'),'descriptionAr','maxlength="220" lang="ar"')}${submit(tr('Publish example product','اعرض المنتج التجريبي'))}</form>`)}${box(tr('Incoming demo requests','الطلبات التجريبية الواردة'),requestSection(st.sellerRows,true))}</div><br><div class="pair">${box(tr('New customer record','سجل عميل جديد'),`<form data-form="crm">${input(tr('Fictional display name','اسم عرض وهمي'),'name','required maxlength="70"')}${input(tr('Follow-up date','تاريخ المتابعة'),'followup','','date')}${textarea(tr('Note (no personal details)','ملاحظة بدون بيانات شخصية'),'note','maxlength="300"')}${checkbox(tr('This fictional record is approved for CRM follow-up.','هذه موافقة تسجيل ومتابعة للسجل الوهمي.'))}${submit(tr('Save contact','احفظ السجل'))}</form>`)}${box(tr('Customer consent and follow-up','موافقة العملاء ومتابعتهم'),crmContacts())}</div>`;
+    const demoInfo=st.demoSeller?`<section class="sample-strip"><div><strong>${tr('Private fictional seller demo','مساحة بائع وهمية خاصة')}</strong><p>${tr('Only your demo session can see its records. Never enter a real name or phone number.','سجلات هذه المساحة متاحة لجلستك التجريبية فقط. لا تُدخل اسمًا أو رقم هاتف حقيقيًا.')}</p></div>${btn(tr('Fill sample contact','عبّئ سجلًا تجريبيًا'),'alt','data-crm-example="1"')}</section>`:'';
+    return intro+demoInfo+`<div class="panel inline between"><div><strong>${html(display(st.seller))}</strong><span class="loc">${html(cit(st.seller.city))}</span></div>${btn(tr('Sign out','سجّل الخروج'),'outline','data-logout="1"')}</div><br><div class="pair">${box(tr('Add storefront product','أضف منتجًا للمتجر'),`<form data-form="product">${input(tr('Product name (English)','اسم المنتج بالإنجليزي'),'name','required maxlength="100"')}${input(tr('Product name (Arabic)','اسم المنتج بالعربي'),'arabic','required maxlength="100" lang="ar"')}${input(tr('Price (AED)','السعر بالدرهم'),'price','required min="0.01" max="100000" step="0.01"','number')}${select(tr('Category','الفئة'),'category',Object.keys(categories).filter(k=>k!=='all').map(k=>opt(k,title(categories[k]))).join(''))}${select(tr('Availability','التوفر'),'availability',['available','limited','unavailable'].map(k=>opt(k,availability({availability:k}))).join(''))}${textarea(tr('Description (English)','الوصف بالإنجليزي'),'description','maxlength="220"')}${textarea(tr('Description (Arabic)','الوصف بالعربي'),'descriptionAr','maxlength="220" lang="ar"')}${submit(tr('Publish example product','اعرض المنتج التجريبي'))}</form>`)}${box(tr('Incoming demo requests','الطلبات التجريبية الواردة'),requestSection(st.sellerRows,true))}</div><br><div class="pair">${box(tr('New customer record','سجل عميل جديد'),`<form data-form="crm">${input(tr('Fictional display name','اسم عرض وهمي'),'name','required maxlength="70"', 'text',st.crmDraft?.name||'')}${input(tr('Follow-up date','تاريخ المتابعة'),'followup','','date',st.crmDraft?.followup||'')}${textarea(tr('Note (no personal details)','ملاحظة بدون بيانات شخصية'),'note','maxlength="300"',st.crmDraft?.note||'')}${checkbox(tr('This fictional record is approved for CRM follow-up.','هذه موافقة تسجيل ومتابعة للسجل الوهمي.'))}${submit(tr('Save contact','احفظ السجل'))}</form>`)}${box(tr('Customer consent and follow-up','موافقة العملاء ومتابعتهم'),crmContacts())}</div>`;
   }
   function marketing(){
-    return header(tr('06 · Marketing','٠٦ · التسويق'),tr('Marketing assistant','مساعد التسويق'),tr('Draft a bilingual-friendly announcement to promote a local product after the festival.','جهّز مسودة إعلان لمنتج محلي بعد انتهاء المهرجان.'))+demo()+
-      `<div class="pair">${box(tr('Make a draft','أنشئ مسودة'),`<p class="muted">${tr('A rules-based drafting assistant, not a generative AI service. It does not post or send messages.','مساعد صياغة يعمل بقواعد ثابتة، وليس نموذج ذكاء اصطناعي توليديًا. لا ينشر ولا يرسل رسائل.')}</p><form data-form="marketing">${input(tr('Product name','اسم المنتج'),'product','required maxlength="100"')}${select(tr('Tone','أسلوب الصياغة'),'tone',[['warm',tr('Warm','ودّي')],['professional',tr('Professional','رسمي')]].map(([k,v])=>opt(k,v)).join(''))}${select(tr('Output language','لغة المسودة'),'language',opt('en','English',st.lang==='en')+opt('ar','العربية',st.lang==='ar'))}${submit(tr('Generate draft','ولّد المسودة'))}</form>`)}${box(tr('Your draft','المسودة'),st.marketing?`<div class="result" id="marketing-text" dir="auto" tabindex="-1">${html(st.marketing)}</div><br>${btn(tr('Copy text','انسخ النص'),'alt','data-copy="1"')}`:empty(tr('Draft text will appear here.','سيظهر نص المسودة هنا.')))}</div>`;
+    const sample=`<section class="sample-strip"><div><strong>${tr('Try one product in both languages','جرّب منتجًا واحدًا باللغتين')}</strong><p>${tr('Generate two ready-to-copy drafts for Khalas dates. Nothing is sent.','أنشئ مسودتين جاهزتين للنسخ عن تمر الخلاص. لن تُرسل أي رسالة.')}</p></div>${btn(tr('Generate bilingual sample','أنشئ مثالًا باللغتين'),'alt','data-marketing-example="1"')}</section>`;
+    const result=st.marketingDemo?`<section class="draft-example"><h3>${tr('English sample','مثال إنجليزي')}</h3><div class="result" dir="ltr">${html(st.marketingDemo.en)}</div>${btn(tr('Copy English','انسخ الإنجليزية'),'alt small','data-copy-draft="en"')}<h3>${tr('Arabic sample','مثال عربي')}</h3><div class="result" dir="rtl">${html(st.marketingDemo.ar)}</div>${btn(tr('Copy Arabic','انسخ العربية'),'alt small','data-copy-draft="ar"')}</section>`:'';
+    return header(tr('06 · Marketing','٠٦ · التسويق'),tr('Marketing assistant','مساعد التسويق'),tr('Draft a bilingual-friendly announcement to promote a local product after the festival.','جهّز مسودة إعلان لمنتج محلي بعد انتهاء المهرجان.'))+demo()+sample+
+      `<div class="pair">${box(tr('Make a draft','أنشئ مسودة'),`<p class="muted">${tr('A rules-based drafting assistant, not a generative AI service. It does not post or send messages.','مساعد صياغة يعمل بقواعد ثابتة، وليس نموذج ذكاء اصطناعي توليديًا. لا ينشر ولا يرسل رسائل.')}</p><form data-form="marketing">${input(tr('Product name','اسم المنتج'),'product','required maxlength="100"','text',st.marketingDemo?tr('Khalas dates','تمر خلاص'):'')}${select(tr('Tone','أسلوب الصياغة'),'tone',[['warm',tr('Warm','ودّي')],['professional',tr('Professional','رسمي')]].map(([k,v])=>opt(k,v)).join(''))}${select(tr('Output language','لغة المسودة'),'language',opt('en','English',st.lang==='en')+opt('ar','العربية',st.lang==='ar'))}${submit(tr('Generate draft','ولّد المسودة'))}</form>`)}${box(tr('Your draft','المسودة'),st.marketing?`<div class="result" id="marketing-text" dir="auto" tabindex="-1">${html(st.marketing)}</div><br>${btn(tr('Copy text','انسخ النص'),'alt','data-copy="1"')}`:result||empty(tr('Draft text will appear here.','سيظهر نص المسودة هنا.')))}</div>`;
   }
   function impact(){
     const data=st.impact.metrics || st.impact.counts || st.impact;
@@ -238,9 +254,10 @@
       [tr('City demand requests','طلبات المدن'),get('demand','demandCount','demandRequests','demand_requests')],
       [tr('Units requested by city','وحدات طلبتها المدن'),get('demandUnits','demand_units','units') || (Array.isArray(st.impact.byCity)?st.impact.byCity.reduce((n,r)=>n+Number(r.quantity||0),0):0)]
     ];
-    return header(tr('07 · Impact','٠٧ · الأثر'),tr('What lasts after the visit','ما يبقى بعد الزيارة'),tr('Live counts of observed demo activity. No actual revenue or verified community benefit is included.','أعداد فعلية لنشاط النسخة التجريبية، ولا تمثّل إيرادات حقيقية أو أثرًا مجتمعيًا مثبتًا.'))+demo()+
-      `<div class="grid">${metrics.map(([label,n])=>`<article class="metric"><span>${html(label)}</span><b>${number(n)}</b></article>`).join('')}</div><br>`+
-      box(tr('Collective demand by city','إجمالي الطلب حسب المدينة'),demandGroups());
+    const hypothetical=`<section class="panel impact-worked"><div class="kicker">${tr('Hypothetical example · not saved','مثال افتراضي · غير محفوظ')}</div><h2>${tr('What a Liwa-to-Dubai batch could look like','كيف قد تبدو دفعة من ليوا إلى دبي')}</h2><p>${tr('If three households each request two boxes priced at AED 35, that is six boxes and AED 210 of potential demand before costs.','لو طلبت ثلاث أسر صندوقين لكل أسرة بسعر ٣٥ درهمًا، يصبح الإجمالي ستة صناديق و٢١٠ دراهم من الطلب المحتمل قبل التكاليف.')}</p><p class="smalltext muted">${tr('This is example arithmetic, not an order, revenue or measured impact. It does not affect the live dashboard.','هذا مثال حسابي، وليس طلبًا أو إيرادًا أو أثرًا مقاسًا. لا يغيّر الأرقام الحية.')}</p></section>`;
+    return header(tr('07 · Impact','٠٧ · الأثر'),tr('What lasts after the visit','ما يبقى بعد الزيارة'),tr('Live counts of observed demo activity. Private CRM examples are excluded. No actual revenue or verified community benefit is included.','أعداد فعلية لنشاط النسخة التجريبية، ولا تشمل أمثلة مساحة البائع الخاصة أو تمثّل إيرادات حقيقية أو أثرًا مجتمعيًا مثبتًا.'))+demo()+
+      `<h2 class="live-label">${tr('Actual demo activity','النشاط التجريبي الفعلي')}</h2><div class="grid">${metrics.map(([label,n])=>`<article class="metric"><span>${html(label)}</span><b>${number(n)}</b></article>`).join('')}</div><br>`+
+      box(tr('Collective demand by city','إجمالي الطلب حسب المدينة'),demandGroups())+hypothetical;
   }
   const views={market:marketView,passport,box:()=>requestsPage('box'),demand:()=>requestsPage('demand'),crm,marketing,impact};
   function render() {
@@ -264,7 +281,7 @@
   }
   async function openPage(v){
     if (!views[v])return;
-    st.view=v; st.detailError=''; st.openedRequest=null; if(v!=='box')st.boxDraft=null; render();
+    st.view=v; st.detailError=''; st.openedRequest=null; if(v!=='box')st.boxDraft=null;if(v!=='demand')st.demandDraft=null; render();
     if(v==='market'&&st.selection)history.replaceState({},'', '/?seller='+encodeURIComponent(st.selection)+(st.selectedProduct?'&product='+encodeURIComponent(st.selectedProduct):''));
     else if(location.search)history.replaceState({},'', '/');
     try {await viewData();} catch(err) {st.detailError=err.message;}
@@ -298,7 +315,7 @@
     try {
       if(mode==='request'){
         await api('requests','POST',{kind:form.dataset.kind,slug:values.slug,product:values.product,city:values.city,quantity:Number(values.quantity),consent:values.consent==='yes'});
-        st.openedRequest=null;st.boxDraft=null; await viewData(); render();
+        st.openedRequest=null;st.boxDraft=null;st.demandDraft=null; await viewData(); render();
         flash(tr('Demo request saved. No real order or payment made.','حُفظ الطلب التجريبي دون طلب حقيقي أو دفع.'));
       } else if(mode==='register'||mode==='login'){
         await api('sellers/'+mode,'POST',values); await getSession(); await getMarket(); await viewData(); render();
@@ -308,13 +325,13 @@
         flash(tr('Product added to the storefront.','أُضيف المنتج إلى المتجر.'));
       } else if(mode==='crm'){
         await api('crm','POST',{name:values.name,consent:values.consent==='yes',note:values.note,followup:values.followup});
-        await viewData();render();flash(tr('Fictional contact saved.','حُفظ سجل العميل الوهمي.'));
+        st.crmDraft=null;await viewData();render();flash(tr('Fictional contact saved.','حُفظ سجل العميل الوهمي.'));
       } else if(mode==='crm-edit'){
         await api('crm/'+encodeURIComponent(form.dataset.id),'PATCH',{note:values.note,followup:values.followup});
         await viewData();render();flash(tr('Follow-up updated.','حُدّثت المتابعة.'));
       } else if(mode==='marketing'){
         const data=await api('marketing','POST',values);
-        st.marketing=data.text || data.draft || data.copy || data.content || '';
+        st.marketingDemo=null;st.marketing=data.text || data.draft || data.copy || data.content || '';
         render(); document.querySelector('#marketing-text')?.focus({preventScroll:true});
       }
     } catch(err) {flash(err.message,true);}
@@ -325,24 +342,54 @@
     const d=button.dataset;
     if(d.retry){await boot();return;}
     if(d.all){st.selection=null;st.selectedProduct=null;st.openedRequest=null;st.query='';st.category='all';history.replaceState({},'','/');render();document.querySelector('#catalog-search')?.focus();return;}
+    if(d.tour){await openPage(d.tour);return;}
+    if(d.requestExample){
+      const shop=st.market.find(s=>s.slug==='oasis-dates'&&s.products?.some(p=>String(p.id)==='dates'&&requestable(p)));
+      if(!shop){flash(tr('The example product is currently unavailable.','المنتج التجريبي غير متوفر حالياً.'),true);return;}
+      const sample={slug:shop.slug,product:'dates',city:'Dubai',quantity:d.requestExample==='box'?1:2,example:true};
+      if(d.requestExample==='box')st.boxDraft=sample;else st.demandDraft=sample;
+      render();document.querySelector('form[data-form="request"] select[name="slug"]')?.focus();return;
+    }
+    if(d.crmExample){
+      const next=new Date(Date.now()+7*86400000).toISOString().slice(0,10);
+      st.crmDraft={name:tr('Sample visitor','زائر تجريبي'),note:tr('Fictional example: interested in an Eid gift box.','مثال وهمي: مهتم بصندوق هدايا للعيد.'),followup:next};
+      render();document.querySelector('form[data-form="crm"] input[name="name"]')?.focus();return;
+    }
     if(d.category && Object.hasOwn(categories,d.category)){st.category=d.category;refreshCatalog();return;}
     if(d.resetFilters){st.category='all';st.query='';const search=document.querySelector('#catalog-search');if(search){search.value='';search.focus();}refreshCatalog();return;}
     if(d.closeOrder){const source=st.openedRequest;st.openedRequest=null;render();if(source)document.getElementById?.('product-'+source.product)?.querySelector('[data-order]')?.focus();return;}
     if(d.order){st.view='market';st.openedRequest={slug:d.order,product:d.product};render();const request=document.querySelector('#order-form');request?.scrollIntoView({block:'start'});request?.focus({preventScroll:true});return;}
     if(d.box){st.boxDraft={slug:d.box,product:d.product};await openPage('box');return;}
-    if(d.copy){
-      try {await navigator.clipboard.writeText(st.marketing);flash(tr('Draft copied.','نُسخت المسودة.'));}
+    if(d.copy||d.copyDraft){
+      const copy=d.copyDraft?st.marketingDemo?.[d.copyDraft]:st.marketing;
+      if(!copy)return;
+      try {await navigator.clipboard.writeText(copy);flash(tr('Draft copied.','نُسخت المسودة.'));}
       catch {flash(tr('Select and copy the draft text manually.','حدّد نص المسودة وانسخه يدويًا.'),true);}
       return;
     }
     setBusy(button,true);
     try {
-      if(d.favorite){
+      if(d.sellerDemo){
+        const data=await api('sellers/demo','POST',{});
+        await getSession();
+        if(!st.seller&&data.seller)st.seller=data.seller;
+        st.demoSeller=Boolean(st.demoSeller||data.demo||st.seller?.demo);
+        await viewData();render();root.focus({preventScroll:true});window.scrollTo(0,0);
+        flash(tr('Private seller demo opened.','فُتحت مساحة البائع التجريبية الخاصة.'));
+      } else if(d.marketingExample){
+        const inputs=[['en','Khalas dates'],['ar','تمر خلاص']];
+        const drafts=await Promise.all(inputs.map(async ([language,product])=>{
+          const data=await api('marketing','POST',{product,tone:'warm',language});
+          return [language,data.text||data.draft||data.copy||data.content||''];
+        }));
+        st.marketing='';st.marketingDemo=Object.fromEntries(drafts);render();
+        flash(tr('Both draft examples are ready.','المسودتان التجريبيتان جاهزتان.'));
+      } else if(d.favorite){
         const enable=!st.favorites.includes(d.favorite);
         await api('favorites','POST',{slug:d.favorite,enabled:enable}); await getSession();render();
         flash(enable?tr('Seller saved to your passport.','حُفظ البائع في جواز أثر.'):tr('Seller removed from your passport.','أُزيل البائع من جواز أثر.'));
       } else if(d.logout){
-        await api('sellers/logout','POST',{}); st.contactRows=[];st.sellerRows=[];await getSession();render();flash(tr('Signed out.','تم تسجيل الخروج.'));
+        await api('sellers/logout','POST',{}); st.contactRows=[];st.sellerRows=[];st.crmDraft=null;await getSession();render();flash(tr('Signed out.','تم تسجيل الخروج.'));
       } else if(d.withdraw){
         if(!confirm(tr('Withdraw this demo request and its consent?','هل تسحب هذا الطلب التجريبي والموافقة المرتبطة به؟')))return;
         await api('requests/'+encodeURIComponent(d.withdraw),'PATCH',{revoke:true});await viewData();render();flash(tr('Request consent withdrawn.','سُحبت الموافقة على الطلب.'));

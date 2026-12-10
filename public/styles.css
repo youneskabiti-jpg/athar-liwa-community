@@ -74,3 +74,36 @@ form{display:grid;gap:11px}label{font-weight:730;font-size:.88rem;display:grid;g
   .storefront-actions{justify-content:flex-start}
 }
 @media(max-width:335px){.catalog-grid{grid-template-columns:1fr}}
+
+/* Judge-friendly demo: the tour starts without creating public records. */
+.demo-shortcuts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0}
+.tour-tile{display:flex;align-items:center;text-align:start;gap:9px;width:100%;background:var(--paper);border:1px solid var(--line);border-radius:13px;color:var(--ink);padding:11px;min-height:69px}
+.tour-tile:hover{border-color:#72968a;background:#eff4eb}
+.tour-tile strong,.tour-tile small{display:block;line-height:1.35}
+.tour-tile strong{font-size:.91rem}
+.tour-tile small{font-size:.73rem;color:var(--muted);margin-top:2px}
+.tour-num{display:grid;place-items:center;border-radius:10px;background:#e6ede0;color:#285b45;width:32px;height:32px;flex:none;font-size:.76rem;font-weight:850}
+.sample-strip{background:#edf3e8;border:1px solid #d9e7d6;border-radius:14px;padding:12px 13px;margin-block:0 15px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.sample-strip p{color:var(--muted);margin:.25rem 0 0;max-width:57ch;font-size:.88rem}
+.sample-strip .btn{flex-shrink:0}
+.sample-feature{padding:17px 18px}
+.sample-feature h2{margin:.2rem 0 .35rem;line-height:1.15}
+.sample-ready{font-weight:700;color:#294e41;margin:3px 0 0;font-size:.87rem}
+.draft-example h3{margin:.95rem 0 .3rem}
+.draft-example .result{margin:0 0 .45rem}
+.impact-worked{margin-block-start:16px;background:#fff4dc;border-color:#ebdcbd}
+.impact-worked h2{margin-top:.35rem}
+.impact-worked p:last-child{margin-bottom:0}
+.live-label{margin:0 0 12px;font-size:1.18rem}
+@media(max-width:800px){.demo-shortcuts{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}}
+@media(max-width:580px){
+ .mast nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;width:100%;overflow:visible}
+ .mast nav button{white-space:normal;padding:4px 3px;line-height:1.2;font-size:.73rem;min-height:40px;overflow-wrap:normal}
+ .mast{padding-block-end:8px}
+ .tour-tile{min-height:57px;padding:8px;gap:6px}
+ .tour-tile strong{font-size:.8rem}
+ .tour-tile small{font-size:.67rem}
+ .tour-num{width:24px;height:24px}
+ .sample-strip{display:grid;justify-content:start}
+ .sample-strip .btn{justify-self:start}
+}
