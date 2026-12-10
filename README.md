@@ -65,3 +65,14 @@ history are not re-created. The same public Site URL and GitHub URL remain in us
 
 To run a disposable browser preview, run `npm run dev`. It seeds an in-memory
 SQLite fixture and does not connect to the hosted D1 database.
+
+## Guided demo
+
+Use the homepage shortcuts or top tabs for sample flows. Seller CRM offers a
+credential-free, cookie-scoped private demo workspace containing explicitly
+fictional training records. Its storefront and activity are excluded from the
+public market and public impact metrics. The normal seller sign-in is unchanged.
+Demand and Box fill examples without submitting; the visitor must explicitly
+consent to save a request. Marketing can generate a paired Arabic/English
+template example and does not contact anyone. Impact separates arithmetic
+examples from live demo activity, and neither represents confirmed revenue.

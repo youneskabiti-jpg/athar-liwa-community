@@ -115,10 +115,10 @@ async function shopper(db,req,cookies,create=false) {
  await run(db,'INSERT INTO visitors(token_hash,expires) VALUES(?,?)',token,now()+30*DAY);
  cookies.push(cookie(SHOP,val,30*DAY)); return token;
 }
-const sellerView = r => r ? {slug:r.slug,name:r.name,arabic:r.arabic,city:r.city}:null;
+const sellerView = r => r ? {slug:r.slug,name:r.name,arabic:r.arabic,city:r.city,...(r.demo_private?{demo:true}:{})}:null;
 async function seller(db,req,need=false) {
  const raw=credential(req,SELL);
- const r=raw?await first(db,'SELECT s.slug,s.name,s.arabic,s.city FROM seller_sessions a JOIN sellers s ON s.slug=a.slug WHERE a.token_hash=? AND a.expires>?', await hash(raw),now()):null;
+ const r=raw?await first(db,'SELECT s.slug,s.name,s.arabic,s.city,s.demo_private FROM seller_sessions a JOIN sellers s ON s.slug=a.slug WHERE a.token_hash=? AND a.expires>?', await hash(raw),now()):null;
  if(need && !r) fail(401,'Seller sign-in required.');
  return r;
 }
@@ -179,13 +179,13 @@ async function api(req, env, url) {
   return ok({ok:true,database:'d1',demo:true});
  }
  if(mode==='GET'&&path==='/api/market'){
-  const rows=await all(db,'SELECT slug,name,arabic,city FROM sellers ORDER BY created,slug LIMIT 100');
-  const products=await all(db,`SELECT ${productCols} FROM products ORDER BY name LIMIT 2000`);
+  const rows=await all(db,'SELECT slug,name,arabic,city FROM sellers WHERE demo_private=0 ORDER BY created,slug LIMIT 100');
+  const products=await all(db,`SELECT ${productCols} FROM products WHERE slug IN (SELECT slug FROM sellers WHERE demo_private=0) ORDER BY name LIMIT 2000`);
   return ok({sellers:rows.map(s=>({...sellerView(s),products:products.filter(p=>p.slug===s.slug).map(productView)})),cities:cityList.map(x=>x[0])});
  }
  if(mode==='GET'&&path==='/api/session'){
   const [s,v]=await Promise.all([seller(db,req),shopper(db,req,cookies)]);
-  const f=v?await all(db,'SELECT slug FROM favorites WHERE visitor=? ORDER BY slug',v):[];
+  const f=v?await all(db,'SELECT slug FROM favorites WHERE visitor=? AND slug IN (SELECT slug FROM sellers WHERE demo_private=0) ORDER BY slug',v):[];
   return ok({seller:sellerView(s),favorites:f.map(x=>x.slug)});
  }
  if(mode==='GET'&&path==='/api/requests'){
@@ -201,14 +201,37 @@ async function api(req, env, url) {
  }
  if(mode==='GET'&&path==='/api/impact'){
   const [sellerCount,productCount,favoritesCount,byKind,byCity]=await Promise.all([
-   count(db,'SELECT COUNT(*) n FROM sellers'),count(db,'SELECT COUNT(*) n FROM products'),
-   count(db,'SELECT COUNT(*) n FROM favorites'),all(db,"SELECT kind,COUNT(*) n FROM requests WHERE status!='withdrawn' GROUP BY kind"),
-   all(db,"SELECT city,COUNT(*) AS count, SUM(quantity) AS quantity FROM requests WHERE kind='demand' AND status NOT IN ('withdrawn','declined') GROUP BY city ORDER BY count DESC,city")]);
+   count(db,'SELECT COUNT(*) n FROM sellers WHERE demo_private=0'),
+   count(db,'SELECT COUNT(*) n FROM products WHERE slug IN (SELECT slug FROM sellers WHERE demo_private=0)'),
+   count(db,'SELECT COUNT(*) n FROM favorites WHERE slug IN (SELECT slug FROM sellers WHERE demo_private=0)'),
+   all(db,"SELECT kind,COUNT(*) n FROM requests WHERE status!='withdrawn' AND slug IN (SELECT slug FROM sellers WHERE demo_private=0) GROUP BY kind"),
+   all(db,"SELECT city,COUNT(*) AS count, SUM(quantity) AS quantity FROM requests WHERE kind='demand' AND status NOT IN ('withdrawn','declined') AND slug IN (SELECT slug FROM sellers WHERE demo_private=0) GROUP BY city ORDER BY count DESC,city")]);
   const [orderCount,boxCount,demandCount]=['order','box','demand'].map(k=>byKind.find(x=>x.kind===k)?.n??0);
   return ok({sellerCount,productCount,favoritesCount,requestCount:orderCount+boxCount+demandCount,orderCount,boxCount,demandCount,byCity,revenue:null,verifiedSales:null,demo:true});
  }
  if (!['POST','PATCH','DELETE'].includes(mode)) fail(404,'Not found.');
  const data=await body(req,url);
+ if(mode==='POST'&&path==='/api/sellers/demo'){
+  if(Object.keys(data).length) fail(400,'This demo does not accept personal information.');
+  const current=await seller(db,req);
+  if(current) return ok({seller:sellerView(current),demo:Boolean(current.demo_private)});
+  await limit(req,db,'private-seller-demo',20);
+  const slug='private-demo-'+id(), product=id(), requestId=id(), contactId=id();
+  const val=hex(random(32)), token=await hash(val);
+  const profile={slug,name:'Liwa Sample Shop · Private demo',arabic:'متجر ليوا الوهمي · تجربة خاصة',city:'Liwa',demo_private:1};
+  await db.batch([
+   stmt(db,'INSERT INTO sellers(slug,name,arabic,city,demo_private) VALUES(?,?,?,?,1)',[slug,profile.name,profile.arabic,profile.city]),
+   stmt(db,'INSERT INTO products(id,slug,name,arabic,price_cents,description,description_ar,category,availability) VALUES(?,?,?,?,?,?,?,?,?)',
+    [product,slug,'Sample Khalas dates','تمر خلاص تجريبي',3500,'Fictional product for the private CRM tour.','منتج وهمي للتجربة الخاصة.','dates','available']),
+   stmt(db,'INSERT INTO crm(id,slug,name,note,consent_version) VALUES(?,?,?,?,?)',
+    [contactId,slug,'Fictional visitor 01 · زائر وهمي','Practice updating the follow-up. No messages are sent. | جرّب تعديل المتابعة. لن تُرسل رسائل.',CONSENT]),
+   stmt(db,"INSERT INTO requests(id,visitor,slug,product,kind,city,quantity,consent_version) VALUES(?,NULL,?,?,'order','Liwa',1,?)",
+    [requestId,slug,product,CONSENT]),
+   stmt(db,'INSERT INTO seller_sessions(token_hash,slug,expires) VALUES(?,?,?)',[token,slug,7*DAY+now()])
+  ]);
+  cookies.push(cookie(SELL,val,7*DAY));
+  return ok({seller:sellerView(profile),demo:true},201);
+ }
  if(mode==='POST'&&path==='/api/sellers/register'){
   await limit(req,db,'register',12);
   const login=await loginId(data.email), pw=password(data.password), name=required(data.name,80,'seller name'), arabic=optional(data.arabic,80,'Arabic name')||name, location=city(data.city), slug=slugFor(name);
@@ -220,7 +243,7 @@ async function api(req, env, url) {
  if(mode==='POST'&&path==='/api/sellers/login'){
   await limit(req,db,'login',30);
   const login=await loginId(data.email),pw=password(data.password);
-  const record=await first(db,'SELECT slug,name,arabic,city,salt,password_hash FROM sellers WHERE login_hash=?',login);
+  const record=await first(db,'SELECT slug,name,arabic,city,salt,password_hash FROM sellers WHERE login_hash=? AND demo_private=0',login);
   const verifier=await derive(pw,record?.salt??'d14abfad467ebdc488283b0c1512989b83726fc9');
   if(!equal(verifier,record?.password_hash??'0'.repeat(64)) || !record) fail(401,'Email or password not recognized.');
   await session(db,req,cookies,record.slug); return ok({seller:sellerView(record)});
@@ -245,11 +268,11 @@ async function api(req, env, url) {
   await limit(req,db,'favorite',80);
   const slug=required(data.slug,90,'seller');
   if(typeof data.enabled!=='boolean') fail(400,'Choose favorite or remove.');
-  if(!await first(db,'SELECT 1 AS present FROM sellers WHERE slug=?',slug)) fail(404,'Seller not found.');
+  if(!await first(db,'SELECT 1 AS present FROM sellers WHERE slug=? AND demo_private=0',slug)) fail(404,'Seller not found.');
   const v=await shopper(db,req,cookies,data.enabled);
   if(v&&data.enabled) await run(db,'INSERT OR IGNORE INTO favorites(visitor,slug) VALUES(?,?)',v,slug);
   if(v&&!data.enabled) await run(db,'DELETE FROM favorites WHERE visitor=? AND slug=?',v,slug);
-  return ok({ok:true,favorites:v?(await all(db,'SELECT slug FROM favorites WHERE visitor=? ORDER BY slug',v)).map(x=>x.slug):[]});
+  return ok({ok:true,favorites:v?(await all(db,'SELECT slug FROM favorites WHERE visitor=? AND slug IN (SELECT slug FROM sellers WHERE demo_private=0) ORDER BY slug',v)).map(x=>x.slug):[]});
  }
  if(mode==='POST'&&path==='/api/requests'){
   await limit(req,db,'request',30);
@@ -257,7 +280,7 @@ async function api(req, env, url) {
   if(data.consent!==true)fail(400,'Explicit demo consent is required.');
   const slug=required(data.slug,90,'seller'),product=required(data.product,90,'product'),location=city(data.city),qty=Number(data.quantity);
   if(!['string','number'].includes(typeof data.quantity)||!Number.isInteger(qty)||qty<1||qty>100)fail(400,'Choose a quantity from 1 to 100.');
-  const listing=await first(db,'SELECT id,availability FROM products WHERE slug=? AND id=?',slug,product);
+  const listing=await first(db,'SELECT p.id,p.availability FROM products p JOIN sellers s ON s.slug=p.slug WHERE p.slug=? AND p.id=? AND s.demo_private=0',slug,product);
   if(!listing) fail(404,'Product not found for this seller.');
   if(listing.availability==='unavailable') fail(409,'This product is currently unavailable.');
   const visitor=await shopper(db,req,cookies,true), requestId=id();
@@ -320,7 +343,7 @@ export default {
     if(!/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(slug??''))return json({error:'Invalid seller slug.'},400);
     if(!env.DB)fail(503,'Database not configured.');
     await initDemo(env.DB);
-    if(!await first(env.DB,'SELECT slug FROM sellers WHERE slug=?',slug))return json({error:'Seller not found.'},404);
+    if(!await first(env.DB,'SELECT slug FROM sellers WHERE slug=? AND demo_private=0',slug))return json({error:'Seller not found.'},404);
     const target=new URL('/?seller='+encodeURIComponent(slug),url.origin).href;
     return new Response(req.method==='HEAD'?null:qrSvg(target),{headers:{'content-type':'image/svg+xml; charset=utf-8',
      'cache-control':'public,max-age=300','x-content-type-options':'nosniff','content-security-policy':"default-src 'none'; sandbox"}});

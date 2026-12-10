@@ -89,11 +89,13 @@ test('real HTTP process restart retains seller/shopper cookies, consent, favorit
  const order=await call(p.port,'/api/requests',{method:'POST',expected:201,cookie:vc,payload:{
   slug,product:pid,kind:'order',quantity:2,city:'Liwa',consent:true}});
  const orderId=order.data.request.id;
+ const demo=await call(p.port,'/api/sellers/demo',{method:'POST',expected:201,payload:{}});
+ const dc=cookieOf(demo);assert.equal(demo.data.seller.demo,true);
  await p.stop();
 
  const db=new DatabaseSync(join(dir,file),{readOnly:true});
  const before=db.prepare('SELECT * FROM athar_railway_migrations ORDER BY name').all();
- assert.equal(before.length,2);
+ assert.deepEqual(before.map(row=>row.name),["0000_athar.sql","0001_market_metadata.sql","0002_private_crm_demo.sql"]);
  assert.ok(before.every(x=>/^[a-f0-9]{64}$/.test(x.sha256)));
  assert.equal(db.prepare('SELECT consent_version FROM requests WHERE id=?').get(orderId).consent_version,'athar-demo-v1');
  db.close();
@@ -102,6 +104,8 @@ test('real HTTP process restart retains seller/shopper cookies, consent, favorit
  assert.deepEqual((await call(p2.port,'/api/session',{cookie:vc})).data.favorites,[slug]);
  assert.equal((await call(p2.port,'/api/requests',{cookie:vc})).data.requests[0].id,orderId);
  assert.equal((await call(p2.port,'/api/crm',{cookie:sc})).data.requests[0].product,pid);
+ assert.equal((await call(p2.port,'/api/session',{cookie:dc})).data.seller.demo,true);
+ assert.equal((await call(p2.port,'/api/crm',{cookie:dc})).data.contacts.length,1);
  assert.equal((await call(p2.port,'/api/impact')).data.orderCount,1);
  await p2.stop();
  const check=new DatabaseSync(join(dir,file),{readOnly:true});
