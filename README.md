@@ -52,3 +52,16 @@ app or Add to home screen. See the bilingual instructions at /install.html.
 No app store is required. The service worker caches only the public offline
 notice. Account, market and order requests still need an internet connection;
 nothing personal is cached for offline use, and push is not configured.
+
+## Marketplace catalog
+
+Product photos for the three sample SKUs are synthetic, editorial
+illustrations; they do not identify or photograph real sellers. Seller
+listings use the same-origin category art as an illustration and a
+neutral illustrated category photo for other listings. Catalog metadata
+adds four nullable/defaulted fields in an additive migration. Existing seller
+identities, product IDs, visitor sessions, favorites, CRM records, and request
+history are not re-created. The same public Site URL and GitHub URL remain in use.
+
+To run a disposable browser preview, run `npm run dev`. It seeds an in-memory
+SQLite fixture and does not connect to the hosted D1 database.

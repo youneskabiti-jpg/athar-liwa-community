@@ -144,6 +144,28 @@ const price = v => {
  if (!/^\d{1,6}(\.\d{1,2})?$/.test(String(v))) fail(400,'Use a valid AED price.');
  const n=Math.round(Number(v)*100); if(n<1||n>10000000) fail(400,'Use a valid AED price.'); return n;
 };
+const categories = new Set(['dates','honey','coffee','other']);
+const availabilityValues = new Set(['available','limited','unavailable']);
+const images = {'dates':'/product-dates.webp','honey':'/product-honey.webp','coffee':'/product-coffee.webp','other':'/product-other.webp'};
+const demoDetails = {
+ dates:{category:'dates',availability:'available',description:'Soft, caramel-like Khalas dates in an everyday sharing box.',descriptionAr:'تمر خلاص طري بنكهة تشبه الكراميل، في علبة مناسبة للمشاركة.'},
+ honey:{category:'honey',availability:'limited',description:'A jar of honey for breakfast, warm drinks or a simple gift.',descriptionAr:'مرطبان عسل للفطور والمشروبات الدافئة أو كهدية بسيطة.'},
+ coffee:{category:'coffee',availability:'available',description:'Arabic coffee with cardamom notes, made for the shared pot.',descriptionAr:'قهوة عربية بلمسة هيل، مناسبة للتقديم في الدلّة ومشاركتها.'}
+};
+function productView(p) {
+ const seed=Object.hasOwn(demoDetails,p.id)?demoDetails[p.id]:null;
+ const category=p.category==='other'&&seed?seed.category:(p.category||'other');
+ return {id:p.id,name:p.name,arabic:p.arabic,price:p.price_cents/100,
+  description:p.description??seed?.description??'Ask the seller for product details.',
+  descriptionAr:p.description_ar??seed?.descriptionAr??'اسأل البائع عن تفاصيل المنتج.',
+  category,availability:p.availability??seed?.availability??null,image:images[category]??images.other};
+}
+function productChoice(value, choices, fallback, label) {
+ if(value===undefined||value===null||value==='') return fallback;
+ if(!choices.has(value))fail(400,`Invalid ${label}.`);
+ return value;
+}
+const productCols='id,slug,name,arabic,price_cents,description,description_ar,category,availability';
 const requestCols = 'id,kind,slug,product,city,quantity,status,created';
 const slugFor = n => (n.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,35)||'seller')+'-'+id().slice(0,8);
 const isId = v => typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v);
@@ -158,8 +180,8 @@ async function api(req, env, url) {
  }
  if(mode==='GET'&&path==='/api/market'){
   const rows=await all(db,'SELECT slug,name,arabic,city FROM sellers ORDER BY created,slug LIMIT 100');
-  const products=await all(db,'SELECT id,slug,name,arabic,price_cents FROM products ORDER BY name LIMIT 2000');
-  return ok({sellers:rows.map(s=>({...sellerView(s),products:products.filter(p=>p.slug===s.slug).map(p=>({id:p.id,name:p.name,arabic:p.arabic,price:p.price_cents/100}))})),cities:cityList.map(x=>x[0])});
+  const products=await all(db,`SELECT ${productCols} FROM products ORDER BY name LIMIT 2000`);
+  return ok({sellers:rows.map(s=>({...sellerView(s),products:products.filter(p=>p.slug===s.slug).map(productView)})),cities:cityList.map(x=>x[0])});
  }
  if(mode==='GET'&&path==='/api/session'){
   const [s,v]=await Promise.all([seller(db,req),shopper(db,req,cookies)]);
@@ -212,8 +234,12 @@ async function api(req, env, url) {
   const s=await seller(db,req,true);
   const n=required(data.name,100,'product name'),ar=optional(data.arabic,100,'Arabic product name')||n,p=price(data.price), product=id();
   if(await count(db,'SELECT COUNT(*) n FROM products WHERE slug=?',s.slug)>=40) fail(409,'Demo storefront product limit reached.');
-  await run(db,'INSERT INTO products(id,slug,name,arabic,price_cents) VALUES(?,?,?,?,?)',product,s.slug,n,ar,p);
-  return ok({product:{id:product,name:n,arabic:ar,price:p/100}},201);
+  const description=optional(data.description,220,'description')||null;
+  const descriptionAr=optional(data.descriptionAr,220,'Arabic description')||null;
+  const category=productChoice(data.category,categories,'other','category');
+  const availability=productChoice(data.availability,availabilityValues,null,'availability');
+  await run(db,'INSERT INTO products(id,slug,name,arabic,price_cents,description,description_ar,category,availability) VALUES(?,?,?,?,?,?,?,?,?)',product,s.slug,n,ar,p,description,descriptionAr,category,availability);
+  return ok({product:productView({id:product,name:n,arabic:ar,price_cents:p,description,description_ar:descriptionAr,category,availability})},201);
  }
  if(mode==='POST'&&path==='/api/favorites'){
   await limit(req,db,'favorite',80);
@@ -231,7 +257,9 @@ async function api(req, env, url) {
   if(data.consent!==true)fail(400,'Explicit demo consent is required.');
   const slug=required(data.slug,90,'seller'),product=required(data.product,90,'product'),location=city(data.city),qty=Number(data.quantity);
   if(!['string','number'].includes(typeof data.quantity)||!Number.isInteger(qty)||qty<1||qty>100)fail(400,'Choose a quantity from 1 to 100.');
-  if(!await first(db,'SELECT 1 AS present FROM products WHERE slug=? AND id=?',slug,product)) fail(404,'Product not found for this seller.');
+  const listing=await first(db,'SELECT id,availability FROM products WHERE slug=? AND id=?',slug,product);
+  if(!listing) fail(404,'Product not found for this seller.');
+  if(listing.availability==='unavailable') fail(409,'This product is currently unavailable.');
   const visitor=await shopper(db,req,cookies,true), requestId=id();
   await run(db,'INSERT INTO requests(id,visitor,slug,product,kind,city,quantity,consent_version) VALUES(?,?,?,?,?,?,?,?)',requestId,visitor,slug,product,data.kind,location,qty,CONSENT);
   const request=await first(db,`SELECT ${requestCols} FROM requests WHERE id=?`,requestId);
@@ -301,9 +329,10 @@ export default {
    const ext=isPage?'html':url.pathname.split('.').at(-1);
    const data=Object.hasOwn(assets,url.pathname)?assets[url.pathname]:url.pathname==='/'?(assets['/index.html']??assets['/']):null;
    if(typeof data!=='string') return json({error:'Not found.'},404);
-   const mime={html:'text/html',js:'text/javascript',mjs:'text/javascript',css:'text/css',svg:'image/svg+xml',json:'application/json',webmanifest:'application/manifest+json',png:'image/png',txt:'text/plain'}[ext]??'text/plain';
-   return new Response(req.method==='HEAD'?null:ext==='png'?Uint8Array.from(atob(data),x=>x.charCodeAt(0)):data,{headers:{
-    'content-type':mime+(ext==='png'?'':'; charset=utf-8'),'cache-control':isPage||url.pathname==='/sw.js'?'no-cache':'public,max-age=300',
+   const binary=ext==='png'||ext==='webp';
+   const mime={html:'text/html',js:'text/javascript',mjs:'text/javascript',css:'text/css',svg:'image/svg+xml',json:'application/json',webmanifest:'application/manifest+json',png:'image/png',webp:'image/webp',txt:'text/plain'}[ext]??'text/plain';
+   return new Response(req.method==='HEAD'?null:binary?Uint8Array.from(atob(data),x=>x.charCodeAt(0)):data,{headers:{
+    'content-type':mime+(binary?'':'; charset=utf-8'),'cache-control':isPage||url.pathname==='/sw.js'?'no-cache':'public,max-age=300',
     'referrer-policy':'no-referrer','x-content-type-options':'nosniff','x-frame-options':'DENY',
     'permissions-policy':'geolocation=(), microphone=(), camera=()',
     'content-security-policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"

@@ -31,7 +31,8 @@ test('D1 startup, bilingual market, self-hosted QR and protected demo disclosure
  assert.deepEqual((await web.req('/api/health')).data,{ok:true,database:'d1',demo:true});
  const list=(await web.req('/api/market')).data;
  assert.equal(list.sellers.length,3);
- assert.deepEqual(list.sellers.find(s=>s.slug==='oasis-dates').products,[{id:'dates',name:'Khalas Dates',arabic:'تمور خلاص',price:35}]);
+ const dates=list.sellers.find(s=>s.slug==='oasis-dates').products[0];
+ assert.deepEqual({id:dates.id,name:dates.name,arabic:dates.arabic,price:dates.price},{id:'dates',name:'Khalas Dates',arabic:'تمور خلاص',price:35});
  assert.ok(list.cities.includes('Madinat Zayed'));
  const svg=await web.req('/qr?slug=oasis-dates');
  assert.match(svg.response.headers.get('content-type'),/^image\/svg\+xml/);
