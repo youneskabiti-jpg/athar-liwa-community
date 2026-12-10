@@ -43,3 +43,12 @@ customer data, private access links or credentials.
 The bundled QR algorithm is derived from the MIT-licensed Kazuhiko Arase QR
 implementation as distributed by qrcode-terminal. Third-party attribution and
 license text are in `vendor/qrcode`.
+
+## Install on a phone
+
+Open the deployed HTTPS address. On iPhone, Safari > Share > Add to Home
+Screen; turn on Open as Web App if offered. On Android, Chrome > menu > Install
+app or Add to home screen. See the bilingual instructions at /install.html.
+No app store is required. The service worker caches only the public offline
+notice. Account, market and order requests still need an internet connection;
+nothing personal is cached for offline use, and push is not configured.

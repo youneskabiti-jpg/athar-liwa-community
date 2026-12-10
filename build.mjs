@@ -5,7 +5,7 @@ const read = p => readFile(from(p),'utf8');
 const write = (p,s) => writeFile(from(p),s);
 const files = (await readdir(from('public'),{withFileTypes:true})).filter(x=>x.isFile()).map(x=>x.name);
 if(!files.includes('index.html')) throw new Error('Missing public/index.html');
-const assets = Object.fromEntries(await Promise.all(files.map(async fn=>['/'+fn,await read('public/'+fn)])));
+const assets = Object.fromEntries(await Promise.all(files.map(async fn=>[fn.endsWith('.png.b64')?'/'+fn.slice(0,-4):'/'+fn,await read('public/'+fn)])));
 assets['/']=assets['/index.html'];
 await write('assets.mjs','export default '+JSON.stringify(assets)+';\n');
 const qrModules = (await readdir(from('vendor/qrcode'))).filter(x=>x.endsWith('.js')).sort();

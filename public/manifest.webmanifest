@@ -1,0 +1,32 @@
+{
+  "id": "/",
+  "name": "ATHAR 365 | أثر",
+  "short_name": "ATHAR",
+  "description": "Discover Al Dhafra makers and reconnect with them after the festival.",
+  "lang": "en",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#15372d",
+  "background_color": "#f6efdf",
+  "icons": [
+    {
+      "src": "/athar-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/athar-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/athar-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -297,13 +297,13 @@ export default {
     return new Response(req.method==='HEAD'?null:qrSvg(target),{headers:{'content-type':'image/svg+xml; charset=utf-8',
      'cache-control':'public,max-age=300','x-content-type-options':'nosniff','content-security-policy':"default-src 'none'; sandbox"}});
    }
-   const isPage=url.pathname==='/'||url.pathname==='/index.html';
+   const isPage=['/','/index.html','/install.html','/offline.html'].includes(url.pathname);
    const ext=isPage?'html':url.pathname.split('.').at(-1);
-   const data=Object.hasOwn(assets,url.pathname)?assets[url.pathname]:isPage?(assets['/index.html']??assets['/']):null;
+   const data=Object.hasOwn(assets,url.pathname)?assets[url.pathname]:url.pathname==='/'?(assets['/index.html']??assets['/']):null;
    if(typeof data!=='string') return json({error:'Not found.'},404);
-   const mime={html:'text/html',js:'text/javascript',mjs:'text/javascript',css:'text/css',svg:'image/svg+xml',json:'application/json',txt:'text/plain'}[ext]??'text/plain';
-   return new Response(req.method==='HEAD'?null:data,{headers:{
-    'content-type':mime+'; charset=utf-8','cache-control':isPage?'no-store':'public,max-age=300',
+   const mime={html:'text/html',js:'text/javascript',mjs:'text/javascript',css:'text/css',svg:'image/svg+xml',json:'application/json',webmanifest:'application/manifest+json',png:'image/png',txt:'text/plain'}[ext]??'text/plain';
+   return new Response(req.method==='HEAD'?null:ext==='png'?Uint8Array.from(atob(data),x=>x.charCodeAt(0)):data,{headers:{
+    'content-type':mime+(ext==='png'?'':'; charset=utf-8'),'cache-control':isPage||url.pathname==='/sw.js'?'no-cache':'public,max-age=300',
     'referrer-policy':'no-referrer','x-content-type-options':'nosniff','x-frame-options':'DENY',
     'permissions-policy':'geolocation=(), microphone=(), camera=()',
     'content-security-policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
