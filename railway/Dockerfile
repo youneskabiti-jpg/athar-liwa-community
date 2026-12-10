@@ -1,0 +1,16 @@
+FROM node:24-bookworm-slim AS builder
+WORKDIR /app
+COPY build.mjs server.mjs qr.mjs ./
+COPY public/ public/
+COPY drizzle/ drizzle/
+COPY vendor/qrcode/ vendor/qrcode/
+RUN node build.mjs
+FROM node:24-bookworm-slim
+WORKDIR /app
+COPY --from=builder /app/dist/server/ dist/server/
+COPY --from=builder /app/dist/drizzle/ dist/drizzle/
+COPY vendor/qrcode/NOTICE vendor/qrcode/APACHE-2.0.txt /app/licenses/qrcode/
+COPY railway/server.mjs railway/sqlite.mjs railway/
+RUN printf '{"type":"module"}\n' > package.json
+ENV NODE_ENV=production ATHAR_RUNTIME=railway
+CMD ["node","railway/server.mjs"]

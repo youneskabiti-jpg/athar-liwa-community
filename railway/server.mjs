@@ -1,0 +1,120 @@
+import {createServer} from 'node:http';
+import {existsSync,lstatSync,readFileSync,realpathSync} from 'node:fs';
+import {basename,dirname,isAbsolute,join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {fileURLToPath} from 'node:url';
+import app from '../dist/server/index.js';
+import {openDb} from './sqlite.mjs';
+
+const HEALTH='/api/health';
+const MAX_BODY=8192;
+const volumes='/data';
+const launchHosts='healthcheck.railway.app';
+const ipLoopback='127.0.0.1';
+const safeOrigin=/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.up\.railway\.app$/;
+const volumeFile='athar-railway-demo.sqlite3';
+function canonical(value,publicDomain){
+ if(typeof value!=='string'||!safeOrigin.test(value))throw Error('ATHAR_PUBLIC_ORIGIN must be the exact HTTPS Railway public service origin.');
+ const u=new URL(value);
+ if(publicDomain && u.hostname!==publicDomain)throw Error('Configured origin is not the Railway public domain.');
+ return u;
+}
+function mountVerified(d){
+ if(!existsSync(d)||!lstatSync(d).isDirectory()||realpathSync(d)!==d)return false;
+ return readFileSync('/proc/self/mountinfo','utf8').split('\n').some(line=>line.split(' ')[4]===d);
+}
+function localDir(v){
+ if(typeof v!=='string'||!isAbsolute(v)||realpathSync(v)!==v||dirname(v)!==realpathSync(tmpdir())||
+    !/^athar-railway-test-[A-Za-z0-9]+$/.test(basename(v))||!lstatSync(v).isDirectory()){
+  throw Error('Local-test data directory must be an existing temporary athar-railway-test-* directory.');
+ }
+ return v;
+}
+function port(v){
+ if(!/^\d{1,5}$/.test(v??'')||Number(v)>65535)throw Error('Invalid PORT.');
+ return Number(v);
+}
+export function config(env=process.env){
+ if(env.ATHAR_RUNTIME==='railway'){
+  if(!env.RAILWAY_SERVICE_ID || !env.RAILWAY_ENVIRONMENT_ID || env.ATHAR_VOLUME!==volumes || env.RAILWAY_VOLUME_MOUNT_PATH!==volumes || !mountVerified(volumes))
+   throw Error('Dedicated Railway service and mounted /data volume required; no fallback storage.');
+  const n=port(env.PORT); if(n===0)throw Error('Railway PORT must be nonzero.');
+  return {mode:'railway',bind:'0.0.0.0',dir:volumes,port:n,origin:canonical(env.ATHAR_PUBLIC_ORIGIN,env.RAILWAY_PUBLIC_DOMAIN),versions:true};
+ }
+ if(env.ATHAR_RUNTIME==='local-test'){
+  if(env.RAILWAY_SERVICE_ID||env.RAILWAY_ENVIRONMENT_ID||env.RAILWAY_VOLUME_MOUNT_PATH||env.ATHAR_VOLUME)
+   throw Error('Local-test mode refuses Railway variables or the public volume.');
+  return {mode:'local-test',bind:ipLoopback,dir:localDir(env.ATHAR_LOCAL_DATA_DIR),port:port(env.PORT??'0'),
+   origin:env.ATHAR_TEST_PUBLIC_ORIGIN?canonical(env.ATHAR_TEST_PUBLIC_ORIGIN):null,versions:false};
+ }
+ throw Error('Explicit ATHAR_RUNTIME required.');
+}
+const ownHeaders=['origin','content-type','accept','cookie'];
+const acceptedMethods=new Set(['GET','HEAD','POST','PATCH','DELETE']);
+const readBody=async request=>{
+ if(Number(request.headers['content-length'])>MAX_BODY)throw Object.assign(Error('Size limit'),{status:413});
+ const parts=[]; let size=0;
+ for await(const chunk of request.iterator({destroyOnReturn:false})){
+  size+=chunk.length;
+  if(size>MAX_BODY)throw Object.assign(Error('Size limit'),{status:413});
+  parts.push(chunk);
+ }
+ return Buffer.concat(parts,size);
+};
+function responseError(res,status,text){
+ if(res.headersSent){res.destroy();return;}
+ res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','connection':'close'});
+ res.end(JSON.stringify({error:text}));
+}
+async function handle(req,res,settings,db,selfPort){
+ try{
+  const method=req.method, target=req.url;
+  if(!acceptedMethods.has(method))return responseError(res,405,'Method not allowed.');
+  if(typeof target!=='string'||target.length>4096||!target.startsWith('/')||target.startsWith('//')||target.includes('\\'))return responseError(res,400,'Invalid request.');
+  const origin=settings.origin??new URL(`http://${ipLoopback}:${selfPort()}`);
+  const official=req.headers.host===origin.host;
+  const readiness=req.headers.host===launchHosts&&method==='GET'&&target===HEALTH&&Boolean(settings.origin);
+  if(!official&&!readiness)return responseError(res,421,'Invalid host.');
+  const url=new URL(target,origin);
+  if(url.origin!==origin.origin)return responseError(res,400,'Invalid request.');
+  const headers=new Headers();
+  for(const key of ownHeaders)if(typeof req.headers[key]==='string')headers.set(key,req.headers[key]);
+  // Do not consume unverified client-supplied proxy/CDN identity headers.
+  headers.set('cf-connecting-ip',req.socket.remoteAddress??'railway-proxy');
+  const body=['GET','HEAD'].includes(method)?undefined:await readBody(req);
+  const result=await app.fetch(new Request(url,{method,headers,body}),{DB:db});
+  const out=new Headers(result.headers);
+  const cookies=out.getSetCookie();out.delete('set-cookie');
+  if(settings.origin)out.set('strict-transport-security','max-age=31536000');
+  let bytes;
+  if(url.pathname===HEALTH&&result.ok&&method==='GET'){
+   const health=await result.json();
+   bytes=Buffer.from(JSON.stringify({ok:health.ok===true,database:'sqlite-volume',demo:true}));
+  }else bytes=method==='HEAD'?undefined:Buffer.from(await result.arrayBuffer());
+  const pairs=Object.fromEntries(out);
+  if(cookies.length)pairs['set-cookie']=cookies;
+  res.writeHead(result.status,pairs);
+  res.end(bytes);
+ }catch(e){
+  if(e.status===413){req.resume();return responseError(res,413,'Request too large.');}
+  responseError(res,500,'Unable to complete this request.');
+ }
+}
+function main(){
+ const settings=config();
+ process.umask(0o077);
+ const db=openDb(join(settings.dir,volumeFile),fileURLToPath(new URL('../dist/drizzle',import.meta.url)));
+ const server=createServer({maxHeaderSize:16384,requestTimeout:10000,headersTimeout:6000},(req,res)=>void handle(req,res,settings,db,()=>server.address().port));
+ server.maxRequestsPerSocket=100;
+ server.once('error',e=>{db.close();console.error('ATHAR Railway listener failed.');process.exitCode=1;});
+ server.listen(settings.port,settings.bind,()=>console.log(`ATHAR Railway adapter ready on ${server.address().port}`));
+ let stopping=false;
+ for (const sig of ['SIGTERM','SIGINT'])process.once(sig,()=>{
+  if(stopping)return;stopping=true;
+  server.close(()=>db.close());
+  setTimeout(()=>server.closeAllConnections(),4000).unref();
+ });
+}
+if(process.argv[1]===fileURLToPath(import.meta.url)){
+ try{main();}catch(e){console.error(e.message);process.exitCode=1;}
+}
