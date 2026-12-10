@@ -1,5 +1,5 @@
 import {createServer} from 'node:http';
-import {existsSync,lstatSync,readFileSync,realpathSync} from 'node:fs';
+import {createReadStream,existsSync,lstatSync,readFileSync,realpathSync,statSync} from 'node:fs';
 import {basename,dirname,isAbsolute,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
@@ -13,6 +13,21 @@ const launchHosts='healthcheck.railway.app';
 const ipLoopback='127.0.0.1';
 const safeOrigin=/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.up\.railway\.app$/;
 const volumeFile='athar-railway-demo.sqlite3';
+// These two allowlisted, lockfile-pinned public packages never read cookies or database records.
+const aiRuntime={
+ '/ai-runtime.mjs':['index.js','text/javascript; charset=utf-8'],
+ '/ai-runtime.wasm':['wasm/wllama.wasm','application/wasm'],
+};
+function serveAiRuntime(method,url,res,settings){
+ if(!['GET','HEAD'].includes(method)||!Object.hasOwn(aiRuntime,url.pathname))return false;
+ const [file,type]=aiRuntime[url.pathname],src=fileURLToPath(new URL('../node_modules/@wllama/wllama/esm/'+file,import.meta.url));
+ if(!existsSync(src)){responseError(res,503,'On-device model runtime unavailable.');return true;}
+ res.writeHead(200,{'content-type':type,'content-length':statSync(src).size,'cache-control':'public,max-age=86400',
+  'x-content-type-options':'nosniff','cross-origin-resource-policy':'same-origin','referrer-policy':'no-referrer',
+  ...(settings.origin?{'strict-transport-security':'max-age=31536000'}:{})});
+ if(method==='HEAD')res.end();else createReadStream(src).on('error',()=>res.destroy()).pipe(res);
+ return true;
+}
 function canonical(value,publicDomain){
  if(typeof value!=='string'||!safeOrigin.test(value))throw Error('ATHAR_PUBLIC_ORIGIN must be the exact HTTPS Railway public service origin.');
  const u=new URL(value);
@@ -77,6 +92,16 @@ async function handle(req,res,settings,db,selfPort){
   if(!official&&!readiness)return responseError(res,421,'Invalid host.');
   const url=new URL(target,origin);
   if(url.origin!==origin.origin)return responseError(res,400,'Invalid request.');
+  if(official&&serveAiRuntime(method,url,res,settings))return;
+  if(official&&method==='GET'&&url.pathname==='/api/ai/health'){
+   const sha=process.env.RAILWAY_GIT_COMMIT_SHA??'';
+   const body=JSON.stringify({ok:true,revision:/^[0-9a-f]{40}$/.test(sha)?sha:null,model:'local-optional',
+    runtime:existsSync(fileURLToPath(new URL('../node_modules/@wllama/wllama/esm/wasm/wllama.wasm',import.meta.url)))});
+   res.writeHead(200,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff',
+    ...(settings.origin?{'strict-transport-security':'max-age=31536000'}:{})});
+   return res.end(body);
+  }
+
   const headers=new Headers();
   for(const key of ownHeaders)if(typeof req.headers[key]==='string')headers.set(key,req.headers[key]);
   // Do not consume unverified client-supplied proxy/CDN identity headers.

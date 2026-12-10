@@ -1,5 +1,8 @@
 import assets from './assets.mjs';
 import {qrSvg} from './qr.mjs';
+import {recommendMarket,suggestMarketPlans} from './athar-ai-market.mjs';
+import {sellerInsights,publicInsights,modelFacts} from './athar-ai-insights.mjs';
+import {predictAtharIntent} from './athar-ai-intent.mjs';
 
 const CONSENT = 'athar-demo-v1';
 const SHOP = '__Host-athar-shop';
@@ -169,6 +172,11 @@ const productCols='id,slug,name,arabic,price_cents,description,description_ar,ca
 const requestCols = 'id,kind,slug,product,city,quantity,status,created';
 const slugFor = n => (n.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,35)||'seller')+'-'+id().slice(0,8);
 const isId = v => typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v);
+async function publicMarket(db){
+ const rows=await all(db,'SELECT slug,name,arabic,city FROM sellers WHERE demo_private=0 ORDER BY created,slug LIMIT 100');
+ const products=await all(db,`SELECT ${productCols} FROM products WHERE slug IN (SELECT slug FROM sellers WHERE demo_private=0) ORDER BY name LIMIT 2000`);
+ return rows.map(s=>({...sellerView(s),products:products.filter(p=>p.slug===s.slug).map(productView)}));
+}
 async function api(req, env, url) {
  const db=env.DB; if(!db) fail(503,'Database not configured.');
  const path=url.pathname, mode=req.method, cookies=[];
@@ -178,10 +186,18 @@ async function api(req, env, url) {
   await first(db,'SELECT slug FROM sellers LIMIT 1');
   return ok({ok:true,database:'d1',demo:true});
  }
- if(mode==='GET'&&path==='/api/market'){
-  const rows=await all(db,'SELECT slug,name,arabic,city FROM sellers WHERE demo_private=0 ORDER BY created,slug LIMIT 100');
-  const products=await all(db,`SELECT ${productCols} FROM products WHERE slug IN (SELECT slug FROM sellers WHERE demo_private=0) ORDER BY name LIMIT 2000`);
-  return ok({sellers:rows.map(s=>({...sellerView(s),products:products.filter(p=>p.slug===s.slug).map(productView)})),cities:cityList.map(x=>x[0])});
+ if(mode==='GET'&&path==='/api/market')return ok({sellers:await publicMarket(db),cities:cityList.map(x=>x[0])});
+ if(mode==='GET'&&path==='/api/ai/economic-insights'){
+  await initDemo(db);
+  return ok(await publicInsights(db));
+ }
+ if(mode==='GET'&&path==='/api/ai/seller-insights'){
+  const s=await seller(db,req,true);
+  return ok(await sellerInsights(db,s.slug));
+ }
+ if(mode==='GET'&&path==='/api/ai/seller-facts'){
+  const s=await seller(db,req,true);
+  return ok(modelFacts(await sellerInsights(db,s.slug)));
  }
  if(mode==='GET'&&path==='/api/session'){
   const [s,v]=await Promise.all([seller(db,req),shopper(db,req,cookies)]);
@@ -211,6 +227,37 @@ async function api(req, env, url) {
  }
  if (!['POST','PATCH','DELETE'].includes(mode)) fail(404,'Not found.');
  const data=await body(req,url);
+ if(mode==='POST'&&path==='/api/ai/recommend'){
+  const interests=optional(data.interests,280,'interests'), language=data.language==='ar'?'ar':'en';
+  const location=data.city?city(data.city):'';
+  const modeInput=data.useFavorites===true;
+  if(data.useFavorites!==undefined&&typeof data.useFavorites!=='boolean')fail(400,'Invalid favorite preference.');
+  await limit(req,db,'ai-recommend',180,60);
+  await initDemo(db);
+  const v=modeInput?await shopper(db,req,cookies):null;
+  const [sellers,favorites,cohorts]=await Promise.all([
+   publicMarket(db),
+   v?all(db,'SELECT f.slug FROM favorites f JOIN sellers s ON f.slug=s.slug WHERE f.visitor=? AND s.demo_private=0 LIMIT 100',v):[],
+   all(db,`SELECT r.city,r.slug,r.product,COUNT(DISTINCT r.visitor) requests,SUM(r.quantity) quantity
+    FROM requests r JOIN sellers s ON s.slug=r.slug
+    WHERE s.demo_private=0 AND r.kind='demand' AND r.visitor IS NOT NULL
+      AND r.consent_version IS NOT NULL AND r.status NOT IN ('withdrawn','declined') AND r.city<>'Other'
+    GROUP BY r.city,r.slug,r.product HAVING COUNT(DISTINCT r.visitor)>=3 LIMIT 150`)
+  ]);
+  const prediction=predictAtharIntent(interests);
+  const recommendations=recommendMarket({sellers,favorites:favorites.map(x=>x.slug),interests,language,
+   city:location,budgetAed:data.budgetAed,learnedCategory:prediction?.category});
+  if(recommendations.filters.budgetInvalid)fail(400,'Invalid shopping budget.');
+  const plans=suggestMarketPlans({recommendations,city:location,demand:cohorts,language});
+  return ok({...recommendations,plans,model:prediction?.engine??null,usesPassport:Boolean(v)});
+ }
+ if(mode==='POST'&&path==='/api/ai/check-consent'){
+  const s=await seller(db,req,true), cid=data.contactId;
+  if(!isId(cid))fail(404,'Active contact not found.');
+  const active=await first(db,'SELECT 1 AS ok FROM crm WHERE slug=? AND id=? AND consent_version IS NOT NULL AND revoked_at IS NULL',s.slug,cid);
+  if(!active)fail(404,'Active contact not found.');
+  return ok({ok:true,consent:true});
+ }
  if(mode==='POST'&&path==='/api/sellers/demo'){
   if(Object.keys(data).length) fail(400,'This demo does not accept personal information.');
   const current=await seller(db,req);
@@ -358,7 +405,7 @@ export default {
     'content-type':mime+(binary?'':'; charset=utf-8'),'cache-control':isPage||url.pathname==='/sw.js'?'no-cache':'public,max-age=300',
     'referrer-policy':'no-referrer','x-content-type-options':'nosniff','x-frame-options':'DENY',
     'permissions-policy':'geolocation=(), microphone=(), camera=()',
-    'content-security-policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+    'content-security-policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; img-src 'self' data:; connect-src 'self' https://huggingface.co https://*.hf.co; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
    }});
   } catch(e) {
    return e instanceof Http?json({error:e.message},e.status):json({error:'Unable to complete this request.'},500);

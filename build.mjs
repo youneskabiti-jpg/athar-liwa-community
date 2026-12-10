@@ -13,8 +13,15 @@ const defs=await Promise.all(qrModules.map(async f=>JSON.stringify(f.slice(0,-3)
 const qr = (await read('qr.mjs')).replace(/^import QRCode[^\n]*\n/m,"const QRCode=__qrReq('./index');\n")
   .replace(/^import correction[^\n]*\n/m,"const correction=__qrReq('./QRErrorCorrectLevel');\n")
   .replace('export function qrSvg','function qrSvg');
+const aiModules=['athar-ai-market.mjs','athar-ai-insights.mjs','athar-ai-intent.mjs'];
+const aiCode=(await Promise.all(aiModules.map(async f=>{
+ const src=await read(f), exports=[...src.matchAll(/^export (?:async )?function (\w+)/gm)].map(m=>m[1]);
+ if(!exports.length||/^import .*from/m.test(src))throw new Error('Unsupported AI module shape');
+ return 'const {'+exports.join(',')+'}=(()=>{\n'+src.replace(/^export /gm,'')+'\nreturn {'+exports.join(',')+'};})();';
+}))).join('\n');
 const code = (await read('server.mjs')).replace(/^import [^\n]+ from ['"]\.\/assets\.mjs['"];?\s*/m,'')
-  .replace(/^import [^\n]+ from ['"]\.\/qr\.mjs['"];?\s*/m,'');
+  .replace(/^import [^\n]+ from ['"]\.\/qr\.mjs['"];?\s*/m,'')
+  .replace(/^import [^\n]+ from ['"]\.\/athar-ai-(?:market|insights|intent)\.mjs['"];?\s*/gm,'');
 if(!code.includes('export default')||/^import .*['"]\.\//m.test(code)) throw new Error('Unexpected server imports; update the explicit bundling map');
 const src=(await read('server.mjs')), m=src.match(/^import (\w+) from ['"]\.\/assets\.mjs['"]/m);
 if(!m) throw new Error('Expected named local default asset binding');
@@ -23,4 +30,4 @@ await mkdir(from('dist/server'),{recursive:true});await mkdir(from('dist/.openai
 await cp(from('drizzle'),from('dist/drizzle'),{recursive:true});
 const manifest=await readFile(from('.openai/hosting.json'),'utf8').catch(()=>null);
 if(manifest) await write('dist/.openai/hosting.json',manifest);
-await write('dist/server/index.js','/* QRCode (c) 2009 Kazuhiko Arase. See repository vendor/qrcode/NOTICE and APACHE-2.0.txt. */\nconst '+m[1]+'='+JSON.stringify(assets)+';\nconst __qrDefs={'+defs.join(',\n')+'};\nconst __qrLoaded=Object.create(null);function __qrReq(name){const k=name.replace(/^\\.\\//,"").replace(/\\.js$/,"");if(!__qrLoaded[k]){const m={exports:{}};__qrLoaded[k]=m;__qrDefs[k](m,m.exports,__qrReq);}return __qrLoaded[k].exports;}\n'+qr+'\n'+code);
+await write('dist/server/index.js','/* QRCode (c) 2009 Kazuhiko Arase. See repository vendor/qrcode/NOTICE and APACHE-2.0.txt. */\nconst '+m[1]+'='+JSON.stringify(assets)+';\nconst __qrDefs={'+defs.join(',\n')+'};\nconst __qrLoaded=Object.create(null);function __qrReq(name){const k=name.replace(/^\\.\\//,"").replace(/\\.js$/,"");if(!__qrLoaded[k]){const m={exports:{}};__qrLoaded[k]=m;__qrDefs[k](m,m.exports,__qrReq);}return __qrLoaded[k].exports;}\n'+qr+'\n'+aiCode+'\n'+code);

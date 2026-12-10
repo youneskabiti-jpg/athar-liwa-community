@@ -1,0 +1,20 @@
+name: ATHAR AI and Railway regression
+on:
+  push:
+    branches: ['athar-ai-beta', 'railway-candidate']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - run: node --test railway/restart.test.mjs
+      - run: docker build --tag athar-ai-ci -f railway/Dockerfile .

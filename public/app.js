@@ -3,14 +3,15 @@
   const root = document.querySelector('#main'), nav = document.querySelector('#nav');
   const langBtn = document.querySelector('#lang'), toast = document.querySelector('#notice');
   const qs = new URLSearchParams(location.search);
+  let aiUnmount;
   const names = {
     market:['Market','السوق'], passport:['Passport','جواز أثر'], box:['Box','صندوق أثر'],
-    demand:['Demand','طلبات المدن'], crm:['Seller CRM','علاقات العملاء'], marketing:['AI assistant','مساعد التسويق'],
+    demand:['Demand','طلبات المدن'], crm:['Seller CRM','علاقات العملاء'], marketing:['Marketing templates','قوالب التسويق'], ai:['ATHAR AI','ذكاء أثر'],
     impact:['Impact','الأثر']
   };
   let storedLanguage;
   try { storedLanguage = localStorage.getItem('athar-language'); } catch {}
-  const st = {view:'market',cities:['Liwa','Mezairaa','Madinat Zayed','Ghayathi','Ruwais','Mirfa','Sila','Abu Dhabi','Dubai','Al Ain','Sharjah','Other'],lang:storedLanguage === 'ar' ? 'ar' : 'en',market:[],seller:null,
+  const st = {view:qs.get('view')==='ai'?'ai':'market',aiPublic:null,aiSeller:null,cities:['Liwa','Mezairaa','Madinat Zayed','Ghayathi','Ruwais','Mirfa','Sila','Abu Dhabi','Dubai','Al Ain','Sharjah','Other'],lang:storedLanguage === 'ar' ? 'ar' : 'en',market:[],seller:null,
               favorites:[],contactRows:[],sellerRows:[],requests:[],impact:{},selection:qs.get('seller'),
               selectedProduct:qs.get('product'),marketing:'',fatal:false,detailError:'',openedRequest:null,query:'',category:'all',boxDraft:null,demandDraft:null,crmDraft:null,marketingDemo:null,demoSeller:false};
   let toastTimer;
@@ -76,9 +77,10 @@
         if (st.view === 'demand') st.impact=await api('impact');
         break;
       }
-      case 'impact': st.impact=await api('impact'); break;
+      case 'impact': st.impact=await api('impact'); st.aiPublic=await api('ai/economic-insights').catch(()=>null); break;
+      case 'ai': if(st.seller){const a=await api('crm').catch(()=>null);st.contactRows=a?.contacts||[];} break;
       case 'crm': if(st.seller) {
-        const data=await api('crm'); st.contactRows=data.contacts || []; st.sellerRows=data.requests || [];
+        const data=await api('crm'); st.contactRows=data.contacts || []; st.sellerRows=data.requests || []; st.aiSeller=await api('ai/seller-insights').catch(()=>null);
       } break;
     }
   }
@@ -156,9 +158,10 @@
   function demoShortcuts(){
     const modules=[
       ['crm','01',tr('Seller CRM','علاقات العملاء'),tr('Try a private workspace','جرّب مساحة بائع خاصة')],
-      ['marketing','02',tr('Marketing','التسويق'),tr('Draft in both languages','أنشئ مسودة باللغتين')],
+      ['marketing','02',tr('Marketing templates','قوالب التسويق'),tr('Draft in both languages','أنشئ مسودة باللغتين')],
       ['demand','03',tr('City demand','طلبات المدن'),tr('Try a group request','جرّب طلبًا جماعيًا')],
-      ['impact','04',tr('Impact','الأثر'),tr('Read live and sample figures','اقرأ الأرقام الحية والمثال')]
+      ['impact','04',tr('Impact','الأثر'),tr('Read live and sample figures','اقرأ الأرقام الحية والمثال')],
+      ['ai','05',tr('ATHAR AI','ذكاء أثر'),tr('Find products and draft copy','اعثر على منتجات واكتب مسودات')]
     ];
     return `<section class="demo-shortcuts" aria-label="${tr('Quick tour','جولة سريعة')}">${modules.map(([id,num,label,desc])=>`<button type="button" class="tour-tile" data-tour="${id}"><span class="tour-num" aria-hidden="true">${num}</span><span><strong>${html(label)}</strong><small>${html(desc)}</small></span></button>`).join('')}</section>`;
   }
@@ -235,7 +238,7 @@
     const intro=header(tr('05 · CRM','٠٥ · علاقات العملاء'),tr('Seller workspace','مساحة البائع'),tr('Manage your storefront, requests, fictional contacts and follow-up. Only this seller can access its records.','أدر متجرك، طلباتك، والعملاء الوهميين ومتابعتهم. لا يصل إلى سجلاتك إلا بائع هذا المتجر.'))+demo();
     if(!st.seller) return intro+sellerLogin();
     const demoInfo=st.demoSeller?`<section class="sample-strip"><div><strong>${tr('Private fictional seller demo','مساحة بائع وهمية خاصة')}</strong><p>${tr('Only your demo session can see its records. Never enter a real name or phone number.','سجلات هذه المساحة متاحة لجلستك التجريبية فقط. لا تُدخل اسمًا أو رقم هاتف حقيقيًا.')}</p></div>${btn(tr('Fill sample contact','عبّئ سجلًا تجريبيًا'),'alt','data-crm-example="1"')}</section>`:'';
-    return intro+demoInfo+`<div class="panel inline between"><div><strong>${html(display(st.seller))}</strong><span class="loc">${html(cit(st.seller.city))}</span></div>${btn(tr('Sign out','سجّل الخروج'),'outline','data-logout="1"')}</div><br><div class="pair">${box(tr('Add storefront product','أضف منتجًا للمتجر'),`<form data-form="product">${input(tr('Product name (English)','اسم المنتج بالإنجليزي'),'name','required maxlength="100"')}${input(tr('Product name (Arabic)','اسم المنتج بالعربي'),'arabic','required maxlength="100" lang="ar"')}${input(tr('Price (AED)','السعر بالدرهم'),'price','required min="0.01" max="100000" step="0.01"','number')}${select(tr('Category','الفئة'),'category',Object.keys(categories).filter(k=>k!=='all').map(k=>opt(k,title(categories[k]))).join(''))}${select(tr('Availability','التوفر'),'availability',['available','limited','unavailable'].map(k=>opt(k,availability({availability:k}))).join(''))}${textarea(tr('Description (English)','الوصف بالإنجليزي'),'description','maxlength="220"')}${textarea(tr('Description (Arabic)','الوصف بالعربي'),'descriptionAr','maxlength="220" lang="ar"')}${submit(tr('Publish example product','اعرض المنتج التجريبي'))}</form>`)}${box(tr('Incoming demo requests','الطلبات التجريبية الواردة'),requestSection(st.sellerRows,true))}</div><br><div class="pair">${box(tr('New customer record','سجل عميل جديد'),`<form data-form="crm">${input(tr('Fictional display name','اسم عرض وهمي'),'name','required maxlength="70"', 'text',st.crmDraft?.name||'')}${input(tr('Follow-up date','تاريخ المتابعة'),'followup','','date',st.crmDraft?.followup||'')}${textarea(tr('Note (no personal details)','ملاحظة بدون بيانات شخصية'),'note','maxlength="300"',st.crmDraft?.note||'')}${checkbox(tr('This fictional record is approved for CRM follow-up.','هذه موافقة تسجيل ومتابعة للسجل الوهمي.'))}${submit(tr('Save contact','احفظ السجل'))}</form>`)}${box(tr('Customer consent and follow-up','موافقة العملاء ومتابعتهم'),crmContacts())}</div>`;
+    return intro+demoInfo+`<div class="panel inline between"><div><strong>${html(display(st.seller))}</strong><span class="loc">${html(cit(st.seller.city))}</span></div>${btn(tr('Sign out','سجّل الخروج'),'outline','data-logout="1"')}</div><br><div class="pair">${box(tr('Add storefront product','أضف منتجًا للمتجر'),`<form data-form="product">${input(tr('Product name (English)','اسم المنتج بالإنجليزي'),'name','required maxlength="100"')}${input(tr('Product name (Arabic)','اسم المنتج بالعربي'),'arabic','required maxlength="100" lang="ar"')}${input(tr('Price (AED)','السعر بالدرهم'),'price','required min="0.01" max="100000" step="0.01"','number')}${select(tr('Category','الفئة'),'category',Object.keys(categories).filter(k=>k!=='all').map(k=>opt(k,title(categories[k]))).join(''))}${select(tr('Availability','التوفر'),'availability',['available','limited','unavailable'].map(k=>opt(k,availability({availability:k}))).join(''))}${textarea(tr('Description (English)','الوصف بالإنجليزي'),'description','maxlength="220"')}${textarea(tr('Description (Arabic)','الوصف بالعربي'),'descriptionAr','maxlength="220" lang="ar"')}${submit(tr('Publish example product','اعرض المنتج التجريبي'))}</form>`)}${box(tr('Incoming demo requests','الطلبات التجريبية الواردة'),requestSection(st.sellerRows,true))}</div><br><div class="pair">${box(tr('New customer record','سجل عميل جديد'),`<form data-form="crm">${input(tr('Fictional display name','اسم عرض وهمي'),'name','required maxlength="70"', 'text',st.crmDraft?.name||'')}${input(tr('Follow-up date','تاريخ المتابعة'),'followup','','date',st.crmDraft?.followup||'')}${textarea(tr('Note (no personal details)','ملاحظة بدون بيانات شخصية'),'note','maxlength="300"',st.crmDraft?.note||'')}${checkbox(tr('This fictional record is approved for CRM follow-up.','هذه موافقة تسجيل ومتابعة للسجل الوهمي.'))}${submit(tr('Save contact','احفظ السجل'))}</form>`)}${box(tr('Customer consent and follow-up','موافقة العملاء ومتابعتهم'),crmContacts())}</div>`+insightPanel(st.aiSeller,true);
   }
   function marketing(){
     const sample=`<section class="sample-strip"><div><strong>${tr('Try one product in both languages','جرّب منتجًا واحدًا باللغتين')}</strong><p>${tr('Generate two ready-to-copy drafts for Khalas dates. Nothing is sent.','أنشئ مسودتين جاهزتين للنسخ عن تمر الخلاص. لن تُرسل أي رسالة.')}</p></div>${btn(tr('Generate bilingual sample','أنشئ مثالًا باللغتين'),'alt','data-marketing-example="1"')}</section>`;
@@ -257,10 +260,57 @@
     const hypothetical=`<section class="panel impact-worked"><div class="kicker">${tr('Hypothetical example · not saved','مثال افتراضي · غير محفوظ')}</div><h2>${tr('What a Liwa-to-Dubai batch could look like','كيف قد تبدو دفعة من ليوا إلى دبي')}</h2><p>${tr('If three households each request two boxes priced at AED 35, that is six boxes and AED 210 of potential demand before costs.','لو طلبت ثلاث أسر صندوقين لكل أسرة بسعر ٣٥ درهمًا، يصبح الإجمالي ستة صناديق و٢١٠ دراهم من الطلب المحتمل قبل التكاليف.')}</p><p class="smalltext muted">${tr('This is example arithmetic, not an order, revenue or measured impact. It does not affect the live dashboard.','هذا مثال حسابي، وليس طلبًا أو إيرادًا أو أثرًا مقاسًا. لا يغيّر الأرقام الحية.')}</p></section>`;
     return header(tr('07 · Impact','٠٧ · الأثر'),tr('What lasts after the visit','ما يبقى بعد الزيارة'),tr('Live counts of observed demo activity. Private CRM examples are excluded. No actual revenue or verified community benefit is included.','أعداد فعلية لنشاط النسخة التجريبية، ولا تشمل أمثلة مساحة البائع الخاصة أو تمثّل إيرادات حقيقية أو أثرًا مجتمعيًا مثبتًا.'))+demo()+
       `<h2 class="live-label">${tr('Actual demo activity','النشاط التجريبي الفعلي')}</h2><div class="grid">${metrics.map(([label,n])=>`<article class="metric"><span>${html(label)}</span><b>${number(n)}</b></article>`).join('')}</div><br>`+
-      box(tr('Collective demand by city','إجمالي الطلب حسب المدينة'),demandGroups())+hypothetical;
+      box(tr('Collective demand by city','إجمالي الطلب حسب المدينة'),demandGroups())+hypothetical+insightPanel(st.aiPublic,false);
   }
-  const views={market:marketView,passport,box:()=>requestsPage('box'),demand:()=>requestsPage('demand'),crm,marketing,impact};
+  function insightPanel(data,sellerSide){
+    if(!data)return '';
+    const o=data.observed||{}, f=data.forecast;
+    const rows=sellerSide? [
+      [tr('New requests','طلبات جديدة'),o.newRequests],
+      [tr('Visitors with repeat requests (not sales)','زوار كرّروا الطلب (لا يثبت الشراء)'),o.repeatRequestVisitors],
+      [tr('Due consented follow-ups','متابعات مستحقة مع موافقة'),o.crmDue]
+    ]:[
+      [tr('Logged demo requests','طلبات تجريبية مسجّلة'),o.requests],
+      [tr('Group requests','طلبات جماعية'),o.demandRequests],
+      [tr('New storefronts in this period','متاجر جديدة خلال الفترة'),o.sellersAddedDuringWindow]
+    ];
+    const stats='<div class="grid">'+rows.map(([l,n])=>'<article class="metric"><span>'+html(l)+'</span><b>'+html(number(n))+'</b></article>').join('')+'</div>';
+    const forecast=!sellerSide?'':f?.status==='estimate'?'<p><strong>'+tr('Estimate only:','تقدير فقط:')+'</strong> '+number(f.estimate)+' '+tr('demo requests next week, not sales.','طلبات تجريبية الأسبوع المقبل، لا مبيعات.')+'</p>':'<p>'+tr('No forecast yet: at least 8 fully observed weeks and 24 eligible requests are required.','لا توقع بعد: نحتاج ثمانية أسابيع كاملة و٢٤ طلبًا مؤهلًا على الأقل.')+'</p>';
+    const weeks=(Array.isArray(data.weekly)?data.weekly:[]).map(w=>html(w.weekOf)+' · '+html(number(w.requests))).join('<br>');
+    const actions=(Array.isArray(data.recommendations)?data.recommendations:[]).map(a=>'<li>'+html(tr(a.en,a.ar))+'</li>').join('');
+    return box(tr(sellerSide?'Business insights':'Economic intelligence',sellerSide?'تحليلات نشاط البائع':'تحليل الأثر الاقتصادي'),
+      stats+'<p>'+tr('Verified sales, revenue, customer satisfaction and economic impact have not been measured.','لم تُقَس المبيعات والإيرادات ورضا العملاء والأثر الاقتصادي الفعلي.')+'</p>'+forecast+
+      (actions?'<ul>'+actions+'</ul>':'')+(weeks?'<details class="reveal"><summary>'+tr('Weekly demo request counts','الطلبات التجريبية حسب الأسبوع')+'</summary><p>'+weeks+'</p></details>':'')+
+      btn(tr('Open ATHAR AI','افتح ذكاء أثر'),'alt','data-tour="ai"'));
+  }
+  function aiView(){
+    return '<div id="athar-ai-mount" aria-busy="true"></div><p id="athar-model-progress" class="muted" role="status"></p>';
+  }
+  async function setupAI(){
+    const target=document.getElementById?.('athar-ai-mount');
+    if(!target)return;
+    try{
+      const [{mountAtharAI},{runAtharModel}]=await Promise.all([import('/ai-ui.mjs'),import('/athar-ai-model.mjs')]);
+      if(!target.isConnected)return;
+      target.removeAttribute('aria-busy');
+      const go=async (p,mode,city)=>{
+        if(mode==='product'){location.href='/?seller='+encodeURIComponent(p.slug)+'&product='+encodeURIComponent(p.id);return;}
+        const d={slug:p.slug,product:p.id,city:city||st.aiCity||'',quantity:1};
+        if(mode==='box')st.boxDraft=d;else st.demandDraft=d;
+        await openPage(mode);
+      };
+      aiUnmount=mountAtharAI(target,{language:st.lang,cities:st.cities,seller:st.seller,contacts:st.contactRows,
+        api:async(path,method,data)=>{const v=await api(path,method,data);if(path==='ai/recommend')st.aiCity=v.filters?.city;return v;},
+        onProduct:p=>go(p,'product'),onBox:p=>go(p,'box'),onDemand:(p,city)=>go(p,'demand',city),onSellerInsights:()=>openPage('crm'),
+        generate:async payload=>runAtharModel(payload,{
+          onProgress:n=>{const el=document.getElementById('athar-model-progress');if(el)el.textContent=n>0&&n<100?tr('Downloading model: ','تحميل النموذج: ')+n+'%':'';}
+        })
+      });
+    }catch{if(target.isConnected)target.textContent=tr('AI tools could not load. The marketplace remains available.','تعذّر تحميل أدوات الذكاء. يظل السوق متاحًا.');}
+  }
+  const views={market:marketView,passport,box:()=>requestsPage('box'),demand:()=>requestsPage('demand'),crm,marketing,impact,ai:aiView};
   function render() {
+    aiUnmount?.();aiUnmount=undefined;
     document.documentElement.lang=st.lang;
     document.documentElement.dir=tr('ltr','rtl');
     langBtn.textContent=tr('العربية','English');
@@ -272,10 +322,11 @@
       root.innerHTML=`<div class="panel"><p class="error">${tr('Could not load ATHAR data.','تعذّر تحميل بيانات أثر.')}</p>${btn(tr('Retry','حاول مجددًا'),'','data-retry="1"')}</div>`;return;
     }
     root.innerHTML=(st.detailError?`<p class="empty error" role="alert">${html(st.detailError)}</p>`:'')+views[st.view]();
+    if(st.view==='ai')void setupAI();
   }
   async function boot(){
     try {
-      await getSession(); await getMarket(); st.fatal=false; render();
+      await getSession(); await getMarket(); if(st.view==='ai')await viewData(); st.fatal=false; render();
       if(st.selection) requestAnimationFrame(()=>((st.selectedProduct&&document.getElementById?.('product-'+st.selectedProduct))||document.querySelector('#market-stores'))?.scrollIntoView({block:'start',behavior:'instant'}));
     } catch(error) { st.fatal=true; render(); flash(error.message,true); }
   }
@@ -283,6 +334,7 @@
     if (!views[v])return;
     st.view=v; st.detailError=''; st.openedRequest=null; if(v!=='box')st.boxDraft=null;if(v!=='demand')st.demandDraft=null; render();
     if(v==='market'&&st.selection)history.replaceState({},'', '/?seller='+encodeURIComponent(st.selection)+(st.selectedProduct?'&product='+encodeURIComponent(st.selectedProduct):''));
+    else if(v==='ai')history.replaceState({},'', '/?view=ai');
     else if(location.search)history.replaceState({},'', '/');
     try {await viewData();} catch(err) {st.detailError=err.message;}
     render(); root.focus({preventScroll:true}); window.scrollTo(0,0);

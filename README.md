@@ -76,3 +76,7 @@ Demand and Box fill examples without submitting; the visitor must explicitly
 consent to save a request. Marketing can generate a paired Arabic/English
 template example and does not contact anyone. Impact separates arithmetic
 examples from live demo activity, and neither represents confirmed revenue.
+
+## ATHAR AI beta
+
+See [implementation, privacy, test and hackathon disclosure notes](ATHAR-AI.md).

@@ -1,12 +1,15 @@
 FROM node:24-bookworm-slim AS builder
 WORKDIR /app
-COPY build.mjs server.mjs qr.mjs ./
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+COPY build.mjs server.mjs qr.mjs athar-ai-market.mjs athar-ai-insights.mjs athar-ai-intent.mjs ./
 COPY public/ public/
 COPY drizzle/ drizzle/
 COPY vendor/qrcode/ vendor/qrcode/
 RUN node build.mjs
 FROM node:24-bookworm-slim
 WORKDIR /app
+COPY --from=builder /app/node_modules/ node_modules/
 COPY --from=builder /app/dist/server/ dist/server/
 COPY --from=builder /app/dist/drizzle/ dist/drizzle/
 COPY vendor/qrcode/NOTICE vendor/qrcode/APACHE-2.0.txt /app/licenses/qrcode/
