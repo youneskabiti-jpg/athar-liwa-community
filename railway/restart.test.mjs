@@ -82,7 +82,7 @@ test('real HTTP process restart retains seller/shopper cookies, consent, favorit
  assert.match(seller.headers['set-cookie'][0],/HttpOnly; Secure; SameSite=Strict/);
  await call(p.port,'/api/products',{method:'POST',cookie:sc,src:'https://outside.example.test',payload:{name:'Not written',price:2},expected:403});
  const result=await call(p.port,'/api/products',{method:'POST',expected:201,cookie:sc,payload:{
-  name:'Synthetic Railway Product',arabic:'منتج تجريبي',price:29,category:'other',availability:'available'}});
+  name:'Synthetic Railway Product',arabic:'منتج تجريبي',price:29,privateCost:14.25,category:'other',availability:'available'}});
  const pid=result.data.product.id;
  const favorite=await call(p.port,'/api/favorites',{method:'POST',payload:{slug,enabled:true}});
  const vc=cookieOf(favorite);
@@ -95,7 +95,7 @@ test('real HTTP process restart retains seller/shopper cookies, consent, favorit
 
  const db=new DatabaseSync(join(dir,file),{readOnly:true});
  const before=db.prepare('SELECT * FROM athar_railway_migrations ORDER BY name').all();
- assert.deepEqual(before.map(row=>row.name),["0000_athar.sql","0001_market_metadata.sql","0002_private_crm_demo.sql"]);
+ assert.deepEqual(before.map(row=>row.name),["0000_athar.sql","0001_market_metadata.sql","0002_private_crm_demo.sql","0003_private_product_cost.sql"]);
  assert.ok(before.every(x=>/^[a-f0-9]{64}$/.test(x.sha256)));
  assert.equal(db.prepare('SELECT consent_version FROM requests WHERE id=?').get(orderId).consent_version,'athar-demo-v1');
  db.close();
@@ -104,6 +104,11 @@ test('real HTTP process restart retains seller/shopper cookies, consent, favorit
  assert.deepEqual((await call(p2.port,'/api/session',{cookie:vc})).data.favorites,[slug]);
  assert.equal((await call(p2.port,'/api/requests',{cookie:vc})).data.requests[0].id,orderId);
  assert.equal((await call(p2.port,'/api/crm',{cookie:sc})).data.requests[0].product,pid);
+ const own=(await call(p2.port,'/api/seller-products',{cookie:sc})).data.products;
+ assert.deepEqual(own.map(p=>[p.id,p.privateCost]),[[pid,14.25]]);
+ const market=(await call(p2.port,'/api/market')).data.sellers;
+ const listed=market.find(s=>s.slug===slug).products.find(p=>p.id===pid);
+ assert.equal(Object.hasOwn(listed,'privateCost'),false);
  assert.equal((await call(p2.port,'/api/session',{cookie:dc})).data.seller.demo,true);
  assert.equal((await call(p2.port,'/api/crm',{cookie:dc})).data.contacts.length,1);
  assert.equal((await call(p2.port,'/api/impact')).data.orderCount,1);
