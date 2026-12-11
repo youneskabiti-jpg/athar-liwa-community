@@ -59,6 +59,7 @@ test('additive migration carries existing seller and shopper sessions, IDs, pric
  db.exec(await readFile(new URL('../drizzle/0004_product_photos.sql',import.meta.url),'utf8'));
  db.exec(await readFile(new URL('../drizzle/0005_order_contact_details.sql',import.meta.url),'utf8'));
  db.exec(await readFile(new URL('../drizzle/0006_order_sizes_and_stock.sql',import.meta.url),'utf8'));
+ db.exec(await readFile(new URL('../drizzle/0007_assorted_boxes.sql',import.meta.url),'utf8'));
  assert.equal(db.prepare("SELECT demo_private FROM sellers WHERE slug=?").get('existing-demo-shop').demo_private,0);
  const shim=binding(db);
  const publicMarket=(await call(shim,'/api/market')).json;

@@ -246,7 +246,8 @@ function productChoice(value, choices, fallback, label) {
  return value;
 }
 const productCols='id,slug,name,arabic,price_cents,description,description_ar,category,availability,pack_size,stock_packs';
-const requestCols = 'id,kind,slug,product,city,quantity,status,created,pack_size';
+const requestCols = 'id,kind,slug,product,city,quantity,status,created,pack_size,assortment';
+const requestView=({assortment,...row})=>assortment&&row.status!=='withdrawn'?{...row,assortedItems:JSON.parse(assortment)}:row;
 const requestColsScoped=requestCols.split(',').map(key=>'r.'+key).join(',');
 const ORDER_DETAILS_CONSENT='athar-demo-order-details-v1';
 function demoOrderDetails(data){
@@ -270,6 +271,23 @@ async function publicMarket(db){
  const rows=await all(db,'SELECT slug,name,arabic,city FROM sellers WHERE demo_private=0 ORDER BY created,slug LIMIT 100');
  const products=await all(db,`SELECT ${productCols},(SELECT COUNT(*) FROM product_photos WHERE product_id=products.id) photo_count FROM products WHERE slug IN (SELECT slug FROM sellers WHERE demo_private=0) ORDER BY name LIMIT 2000`);
  return rows.map(s=>({...sellerView(s),products:products.filter(p=>p.slug===s.slug).map(productView)}));
+}
+async function assortedBox(db,slug,data){
+ if(data.kind!=='box'||!Array.isArray(data.assortedItems)||data.assortedItems.length<2||data.assortedItems.length>5||
+    Number(data.quantity)!==1||data.packSize||data.product)fail(400,'Build one mixed box with two to five different products.');
+ const used=new Set(), items=[];let units=0;
+ for(const line of data.assortedItems){
+  if(!line||typeof line!=='object'||Array.isArray(line)||Object.keys(line).length!==2||
+     typeof line.product!=='string'||!/^[A-Za-z0-9-]{1,90}$/.test(line.product)||used.has(line.product)||
+     !Number.isInteger(line.quantity)||line.quantity<1||line.quantity>20)fail(400,'Choose distinct products with 1 to 20 whole units each.');
+  used.add(line.product);units+=line.quantity;
+  if(units>30)fail(400,'A mixed box can contain at most 30 units.');
+  const product=await first(db,'SELECT p.id,p.name,p.arabic,p.availability,p.stock_packs FROM products p JOIN sellers s ON s.slug=p.slug WHERE p.slug=? AND p.id=? AND s.demo_private=0',slug,line.product);
+  if(!product)fail(404,'Product not found for this seller.');
+  if(product.availability==='unavailable'||product.stock_packs!=null&&line.quantity>product.stock_packs)fail(409,'An item exceeds available stock.');
+  items.push({product:product.id,name:product.name,arabic:product.arabic,quantity:line.quantity});
+ }
+ return items;
 }
 async function api(req, env, url) {
  const db=env.DB; if(!db) fail(503,'Database not configured.');
@@ -300,7 +318,7 @@ async function api(req, env, url) {
  }
  if(mode==='GET'&&path==='/api/requests'){
   const v=await shopper(db,req,cookies);
-  return ok({requests:v?await all(db,`SELECT ${requestCols} FROM requests WHERE visitor=? ORDER BY created DESC LIMIT 200`,v):[]});
+  return ok({requests:v?(await all(db,`SELECT ${requestCols} FROM requests WHERE visitor=? ORDER BY created DESC LIMIT 200`,v)).map(requestView):[]});
  }
  if(mode==='GET'&&path==='/api/crm'){
   const s=await seller(db,req,true);
@@ -311,7 +329,7 @@ async function api(req, env, url) {
   const scopedDetails=new Map(orderContacts.map(d=>[d.id,orderDetailsView(d)]));
   return ok({sellerSlug:s.slug,contacts:contacts.map(c=>({...c,consent:!c.revoked_at,revoked:Boolean(c.revoked_at),consentedAt:c.consented_at,revokedAt:c.revoked_at})),
    orderContacts:orderContacts.map(d=>({id:d.id,contact:orderDetailsView(d),consentedAt:d.consented_at,consentVersion:d.consent_version})),
-   requests:requests.map(r=>scopedDetails.has(r.id)?{...r,contact:scopedDetails.get(r.id)}:r)});
+   requests:requests.map(requestView).map(r=>scopedDetails.has(r.id)?{...r,contact:scopedDetails.get(r.id)}:r)});
  }
  if(mode==='GET'&&path==='/api/impact'){
   const [sellerCount,productCount,favoritesCount,byKind,byCity]=await Promise.all([
@@ -430,6 +448,12 @@ async function api(req, env, url) {
   if(!kindSet.has(data.kind))fail(400,'Unknown request type.');
   if(data.consent!==true)fail(400,'Explicit demo consent is required.');
   const contact=demoOrderDetails(data);
+  if(data.assortedItems!==undefined){
+   const slug=required(data.slug,90,'seller'),location=city(data.city),items=await assortedBox(db,slug,data);
+   const visitor=await shopper(db,req,cookies,true),requestId=id();
+   await run(db,'INSERT INTO requests(id,visitor,slug,product,kind,city,quantity,consent_version,assortment) VALUES(?,?,?,?,?,?,?,?,?)',requestId,visitor,slug,items[0].product,'box',location,1,CONSENT,JSON.stringify(items));
+   return ok({id:requestId,request:requestView(await first(db,`SELECT ${requestCols} FROM requests WHERE id=?`,requestId))},201);
+  }
   const slug=required(data.slug,90,'seller'),product=required(data.product,90,'product'),location=city(data.city),qty=Number(data.quantity);
   if(!['string','number'].includes(typeof data.quantity)||!Number.isInteger(qty)||qty<1||qty>100)fail(400,'Choose a quantity from 1 to 100.');
   const listing=await first(db,'SELECT p.id,p.availability,p.pack_size,p.stock_packs FROM products p JOIN sellers s ON s.slug=p.slug WHERE p.slug=? AND p.id=? AND s.demo_private=0',slug,product);
@@ -444,7 +468,7 @@ async function api(req, env, url) {
     [requestId,contact.customerName,contact.customerPhone,contact.customerAddress,ORDER_DETAILS_CONSENT])]);
   }else await insert.run();
   const request=await first(db,`SELECT ${requestCols} FROM requests WHERE id=?`,requestId);
-  return ok({id:requestId,request},201);
+  return ok({id:requestId,request:requestView(request)},201);
  }
  if(mode==='PATCH'&& /^\/api\/requests\/[^/]+$/.test(path)){
   const requestId=path.split('/').pop(), visitor=await shopper(db,req,cookies);

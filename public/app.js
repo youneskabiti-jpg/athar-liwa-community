@@ -219,6 +219,7 @@
   }[x] || String(x || tr('Pending','قيد المراجعة')));
   const datePart = s => {const match=String(s||'').match(/^\d{4}-\d{2}-\d{2}/);return match?match[0]:'';};
   function requestLabel(r) {
+    if(r.assortedItems?.length)return tr('Mixed box','بوكس تشكيلة');
     const seller=st.market.find(s=>s.slug===(r.slug || r.seller_slug));
     const p=seller?.products?.find(p=>String(p.id)===String(r.product));
     return p?(r.pack_size?displayPack({...p,packSize:r.pack_size}):displayPack(p)):(r.product_name || r.productName || (st.demoSeller&&st.seller?.slug===r.slug?tr('Sample Khalas dates','تمر خلاص تجريبي'):r.product) || tr('General request','طلب عام'));
@@ -236,7 +237,7 @@
     ).join('')+'</section>';
   }
   function requestRows(requests, isSeller=false){
-    return requests.map(r=>`<article class="record"><strong>${html(requestLabel(r))}</strong> <span class="badge ${html(r.status||'pending')}">${html(status(r.status))}</span><p>${html(tr(r.kind==='box'?'Monthly box':r.kind==='demand'?'City demand':'Repeat order',r.kind==='box'?'صندوق شهري':r.kind==='demand'?'طلب جماعي':'شراء متكرر'))} · ${html(cit(r.city))} · ${number(r.quantity||1)} ${tr('unit(s)','وحدة')}${datePart(r.created)?' · '+html(datePart(r.created)):''}</p>${isSeller?orderContactFields(r.contact):''}${isSeller&&['pending','new','contacted','accepted','confirmed'].includes(r.status||'pending')?`<div class="inline">${btn(tr('Accept','قبول'),'alt small',`data-request-id="${html(r.id)}" data-status="accepted"`)}${btn(tr('Decline','رفض'),'danger small',`data-request-id="${html(r.id)}" data-status="declined"`)}</div>`:!isSeller&&r.status!=='withdrawn'?`<div class="inline">${btn(tr('Withdraw consent','اسحب الموافقة'),'outline small',`data-withdraw="${html(r.id)}"`)}</div>`:''}</article>`).join('');
+    return requests.map(r=>`<article class="record"><strong>${html(requestLabel(r))}</strong> <span class="badge ${html(r.status||'pending')}">${html(status(r.status))}</span><p>${html(tr(r.kind==='box'?'Monthly box':r.kind==='demand'?'City demand':'Repeat order',r.kind==='box'?'صندوق شهري':r.kind==='demand'?'طلب جماعي':'شراء متكرر'))} · ${html(cit(r.city))} · ${number(r.quantity||1)} ${tr('unit(s)','وحدة')}${datePart(r.created)?' · '+html(datePart(r.created)):''}</p>${assortmentLines(r.assortedItems)}${isSeller?orderContactFields(r.contact):''}${isSeller&&['pending','new','contacted','accepted','confirmed'].includes(r.status||'pending')?`<div class="inline">${btn(tr('Accept','قبول'),'alt small',`data-request-id="${html(r.id)}" data-status="accepted"`)}${btn(tr('Decline','رفض'),'danger small',`data-request-id="${html(r.id)}" data-status="declined"`)}</div>`:!isSeller&&r.status!=='withdrawn'?`<div class="inline">${btn(tr('Withdraw consent','اسحب الموافقة'),'outline small',`data-withdraw="${html(r.id)}"`)}</div>`:''}</article>`).join('');
   }
   const requestSection=(rows, seller=false) => rows.length?requestRows(rows,seller):empty(tr('No requests yet.','لا توجد طلبات حتى الآن.'));
   function passport(){
@@ -276,13 +277,26 @@
     if (!Array.isArray(rows)) return '';
     return rows.length?`<div>${rows.map(r=>`<p class="record"><strong>${html(cit(r.city))}</strong> · ${number(r.quantity ?? r.units ?? r.total ?? r.count)} ${tr('units requested','وحدة مطلوبة')}</p>`).join('')}</div>`:empty(tr('No collective demand yet.','لا توجد طلبات جماعية بعد.'));
   }
+  const assortmentSellers=()=>st.market.filter(s=>s.products?.filter(requestable).length>=2);
+  function assortmentFields(seller){
+    return (seller?.products||[]).filter(requestable).map(p=>input(displayPack(p),'assortment-'+p.id,
+      `min="0" max="${Math.min(20,p.stockPacks??20)}" step="1"`,'number','0')).join('');
+  }
+  function assortmentForm(){
+    const sellers=assortmentSellers();
+    if(!sellers.length)return empty(tr('No seller has two available products for a mixed box yet.','لا يوجد بائع لديه منتجان متوفران للتشكيلة حاليًا.'));
+    return `<form data-form="assortedBox"><p>${tr('Build one box from the same seller. Choose 2–5 different products and up to 30 units total. Each quantity counts whole units, not weight.','شكّل بوكسًا واحدًا من نفس البائع. اختر ٢–٥ منتجات مختلفة وحتى ٣٠ وحدة إجمالًا. كميات الأصناف بالوحدة، مو بالوزن.')}</p>${select(tr('Seller','البائع'),'slug',sellers.map(s=>opt(s.slug,display(s))).join(''))}<fieldset><legend>${tr('Units per product','عدد الوحدات لكل صنف')}</legend><div data-assortment-items>${assortmentFields(sellers[0])}</div></fieldset>${select(tr('Your city','مدينتك'),'city',st.cities.map(c=>opt(c,cit(c))).join(''))}${checkbox(tr('I consent to saving this anonymous demo request. No payment or reservation.','أوافق على حفظ طلب التشكيلة التجريبي المجهول. لا دفع ولا حجز.'))}${submit(tr('Save mixed box request','احفظ طلب بوكس التشكيلة'))}</form>`;
+  }
+  function assortmentLines(items){
+    return Array.isArray(items)&&items.length?`<ul aria-label="${html(tr('Mixed box items','أصناف بوكس التشكيلة'))}">${items.map(p=>`<li>${html(display(p))} × ${number(p.quantity)}</li>`).join('')}</ul>`:'';
+  }
   function requestsPage(kind) {
     const isBox = kind==='box';
     const example=`<section class="sample-strip"><div><strong>${isBox?tr('Try the box example','جرّب مثال الصندوق'):tr('Try a Dubai group request','جرّب طلبًا جماعيًا لدبي')}</strong><p>${isBox?tr('Fill one monthly box. Nothing is booked.','عبّئ مثال صندوق شهري واحد. لا يتم حجز شيء.'):tr('Fill two units of Khalas dates for Dubai. It will not submit anything.','عبّئ وحدتين من تمر الخلاص لدبي. لن يُرسل أي طلب.')}</p></div>${btn(tr('Use example','استخدم المثال'),'alt',`data-request-example="${kind}"`)}</section>`;
     return header(isBox?tr('03 · Box','٠٣ · الصندوق'):tr('04 · Demand','٠٤ · طلبات المدن'),isBox?tr('Monthly maker box','صندوق المنتجين الشهري'):tr('Collective orders by city','طلبات جماعية حسب المدينة'),
       isBox?tr('Tell one maker how many boxes interest you each month. Requests are not subscriptions or charges.','أبلغ المنتج بعدد الصناديق المطلوبة شهريًا. الطلب مجرد اهتمام وليس اشتراكًا أو دفعة.')
       :tr('Group demand by city, so makers can decide if a local batch makes sense.','تجميع الطلبات حسب المدينة يساعد المنتج على اتخاذ قرار تخصيص دفعة للمنطقة.'))+demo()+
-      `<div class="pair">${box(tr('New demo request','طلب تجريبي جديد'),example+requestForm(kind,(isBox?st.boxDraft:st.demandDraft)||{}))}${box(tr('Your requests','طلباتك'),requestSection(st.requests.filter(r=>r.kind===kind))+(isBox?'':`<h3>${tr('Collective demand','إجمالي الطلب الجماعي')}</h3>${demandGroups()}`))}</div>`;
+      `<div class="pair">${box(tr('New demo request','طلب تجريبي جديد'),example+requestForm(kind,(isBox?st.boxDraft:st.demandDraft)||{})+(isBox?`<details><summary>${tr('Build a mixed box','شكّل بوكس منتجات')}</summary>${assortmentForm()}</details>`:''))}${box(tr('Your requests','طلباتك'),requestSection(st.requests.filter(r=>r.kind===kind))+(isBox?'':`<h3>${tr('Collective demand','إجمالي الطلب الجماعي')}</h3>${demandGroups()}`))}</div>`;
   }
   const sellerFields=() => input(tr('Demo email','بريد تجريبي'),'email','required maxlength="150" autocomplete="username" placeholder="seller@example.test"','email')+
     input(tr('Password','كلمة المرور'),'password','required minlength="12" maxlength="100" autocomplete="current-password"','password');
@@ -502,6 +516,10 @@
         opt('',tr('Not applicable','لا ينطبق'));
       control.required=choices.length>0&&!choices.includes('');
     }
+    if(form?.dataset.form==='assortedBox'&&el.name==='slug'){
+      const list=form.querySelector('[data-assortment-items]');
+      if(list)list.innerHTML=assortmentFields(assortmentSellers().find(s=>s.slug===el.value));
+    }
     if(form?.dataset.form==='product'&&el.name==='photoFiles')beginPhotoDraft(form);
   });
   const format = form => Object.fromEntries(new FormData(form));
@@ -516,7 +534,12 @@
     if(button?.disabled)return;
     setBusy(button,true);
     try {
-      if(mode==='request'){
+      if(mode==='assortedBox'){
+        const assortedItems=Object.entries(values).filter(([key,val])=>key.startsWith('assortment-')&&Number(val)>0)
+          .map(([key,val])=>({product:key.slice('assortment-'.length),quantity:Number(val)}));
+        await api('requests','POST',{kind:'box',slug:values.slug,city:values.city,quantity:1,consent:values.consent==='yes',assortedItems});
+        await viewData();render();flash(tr('Mixed box request saved. Nothing was booked or paid.','حُفظ طلب بوكس التشكيلة، بدون حجز أو دفع.'));
+      } else if(mode==='request'){
         await api('requests','POST',{kind:form.dataset.kind,slug:values.slug,product:values.product,city:values.city,quantity:Number(values.quantity),packSize:values.requestPackSize||undefined,consent:values.consent==='yes',...(form.dataset.kind==='order'?{
          customerName:values.customerName,customerPhone:values.customerPhone,customerAddress:values.customerAddress,shareOrderDetails:values.shareOrderDetails==='yes'}:{})});
         st.openedRequest=null;st.boxDraft=null;st.demandDraft=null; await viewData(); render();

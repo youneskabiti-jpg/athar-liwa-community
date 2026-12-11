@@ -1,0 +1,18 @@
+name: ATHAR assorted box verification
+on:
+  push:
+    branches: [athar-assorted-box-preview]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - run: node --test railway/restart.test.mjs
+      - run: docker build --tag athar-assorted-fixture -f railway/Dockerfile .
