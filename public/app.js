@@ -92,7 +92,9 @@
   const category = p => Object.hasOwn(categories,p?.category) && p.category!=='all' ? p.category : 'other';
   const description = p => tr(p?.description || p?.descriptionAr,p?.descriptionAr || p?.description) || '';
   const availability = p => ({available:tr('Available','متوفر'), limited:tr('Limited stock','كمية محدودة'), unavailable:tr('Unavailable','غير متوفر')}[p?.availability] || tr('Confirm with seller','أكّد التوفر مع البائع'));
-  const productImage = p => Object.values(photos).includes(p?.image) ? p.image : photos[category(p)];
+  const photoPath=/^\/media\/products\/[0-9a-f-]{36}\/[012]\.jpg$/;
+  const productPhotoURLs=p=>Array.isArray(p?.photos)?p.photos.slice(0,3).filter((src,slot)=>photoPath.test(src)&&src==='/media/products/'+p.id+'/'+slot+'.jpg'):[];
+  const productImage = p => productPhotoURLs(p)[0] || (Object.values(photos).includes(p?.image) ? p.image : photos[category(p)]);
   const requestable = p => p.availability!=='unavailable';
   const storeURL = seller => '/?seller='+encodeURIComponent(seller.slug);
   const productURL = (seller,p) => storeURL(seller)+'&amp;product='+encodeURIComponent(p.id);
@@ -103,14 +105,16 @@
       small?'outline small':'outline',`data-favorite="${html(seller.slug)}" aria-pressed="${saved}"`);
   };
   function productTile(seller,p,{featured=false}={}) {
-    const id=html(seller.slug), key=html(p.id), image=html(productImage(p)+'?v=market4'), details=html(description(p));
+    const id=html(seller.slug), key=html(p.id), image=html(productImage(p)+(productPhotoURLs(p).length?'':'?v=market4')), details=html(description(p));
     const rawStatus=['available','limited','unavailable'].includes(p.availability)?p.availability:'unknown';
-    const chosen=String(p.id)===st.selectedProduct;
+    const chosen=String(p.id)===st.selectedProduct, gallery=productPhotoURLs(p);
+    const photoType=gallery.length?tr('Product photo','صورة المنتج'):tr('Illustration','صورة توضيحية');
     return `<article class="item-card${chosen?' highlight':''}" id="product-${key}"><div class="item-media">
-      <a href="${productURL(seller,p)}" aria-label="${html(tr('Open ', 'افتح ')+display(p))}"><img src="${image}" width="800" height="650" alt="${html(display(p)+' · '+tr('Illustration','صورة توضيحية'))}" ${featured?'fetchpriority="high"':'loading="lazy"'} decoding="async"></a>
+      <a href="${productURL(seller,p)}" aria-label="${html(tr('Open ', 'افتح ')+display(p))}"><img data-cover-photo="1" src="${image}" width="800" height="650" alt="${html(display(p)+' · '+photoType)}" ${featured?'fetchpriority="high"':'loading="lazy"'} decoding="async"></a>
       <span class="stock ${rawStatus}">${html(availability(p))}</span></div>
       <div class="item-body"><p class="item-metadata">${html(title(categories[category(p)]))} <span aria-hidden="true">•</span> ${html(cit(seller.city))}</p>
       <div class="item-heading"><h3><a href="${productURL(seller,p)}">${html(display(p))}</a></h3><span class="price">${currency(p.price)}</span></div>
+      ${chosen&&gallery.length>1?`<div class="photo-gallery" role="group" aria-label="${tr('Product pictures','صور المنتج')}">${gallery.map((src,i)=>`<button type="button" class="photo-thumb" aria-pressed="${i===0}" data-show-photo="${html(src)}" aria-label="${tr('Show photo','اعرض الصورة')} ${number(i+1)}"><img src="${html(src)}" alt="" width="70" height="56" loading="lazy"></button>`).join('')}</div>`:''}
       <a class="store-ref" href="${storeURL(seller)}">${html(display(seller))}</a>
       ${details?`<p class="item-description">${details}</p>`:''}
       <div class="item-actions">
@@ -152,7 +156,7 @@
     const shortcuts=demoShortcuts();
     const order=st.openedRequest?`<section class="panel quick-request" id="order-form" tabindex="-1"><div class="inline between"><h2>${tr('Request a repeat purchase','اطلب شراءً جديدًا')}</h2>${btn(tr('Close','إغلاق'),'outline small','data-close-order="1"')}</div><p class="muted">${tr('Log an expression of interest. It is not a sale or a payment.','سجّل اهتمامك. لا يُعد هذا بيعًا أو دفعًا.')}</p>${requestForm('order',st.openedRequest)}</section>`:'';
     const content=selected ? btn(tr('← All products','عرض كل المنتجات'),'outline small','data-all="1"')+order+sellerTile(selected,true) :
-      header(tr('01 · Market','٠١ · السوق'),tr('Made in Al Dhafra','من صنع أهل الظفرة'),tr('Browse local products. Images are AI-generated illustrations; sellers and prices are examples.','تصفّح المنتجات المحلية. الصور توضيحية مولّدة بالذكاء الاصطناعي؛ البائعون والأسعار أمثلة تجريبية.'),'h2')+
+      header(tr('01 · Market','٠١ · السوق'),tr('Made in Al Dhafra','من صنع أهل الظفرة'),tr('Browse local products. Default catalog images are illustrations; sellers and prices are examples. Do not upload private images.','تصفّح المنتجات المحلية. صور الدليل الافتراضية توضيحية؛ البائعون والأسعار أمثلة تجريبية. لا ترفع صورًا خاصة.'),'h2')+
       order+controls()+`<div id="catalog-results">${catalogResults()}</div>`;
     return (selected?'':hero+shortcuts)+demo()+`<section id="market-stores">${content}</section>`;
   }
@@ -235,11 +239,69 @@
       return `<article id="followup-${html(c.id)}" class="record"><strong>${html(c.name)}</strong> <span class="badge ${isRevoked?'declined':'accepted'}">${isRevoked?tr('Consent withdrawn','سُحبت الموافقة'):tr('Consent recorded','الموافقة مسجّلة')}</span>${contactHistory(c)}${isRevoked?'':`<details class="reveal"><summary>${tr('Edit follow-up','عدّل المتابعة')}</summary><form data-form="crm-edit" data-id="${html(c.id)}">${input(tr('Follow-up date','تاريخ المتابعة'),'followup','','date',datePart(c.followup||c.followup_date))}${textarea(tr('Note (fictional only)','ملاحظة وهمية فقط'),'note','maxlength="300"',c.note||'')}${submit(tr('Update','حدّث'),'alt small')}</form></details>${btn(tr('Withdraw consent','اسحب الموافقة'),'danger small',`data-revoke="${html(c.id)}"`) }`}</article>`;
     }).join('');
   }
+  const photoDrafts = new WeakMap();
+  const photoFields = () => `<fieldset class="product-photo-fields"><legend>${tr('Product photos (optional)','صور المنتج (اختياري)')}</legend><label for="product-photo-files">${tr('Add up to 3 photos','أضف حتى ٣ صور')}</label><input id="product-photo-files" name="photoFiles" type="file" accept="image/jpeg,image/png,image/webp" multiple aria-describedby="product-photo-help">
+    <p id="product-photo-help" class="muted">${tr('JPEG, PNG or WebP. Pick the clearest cover, shown first in the market. Use only photos you can publish.','JPEG أو PNG أو WebP. اختر أوضح صورة غلاف لتظهر أولًا في السوق. ارفع صورًا مسموحًا لك بنشرها فقط.')}</p>
+    <div data-photo-preview class="photo-gallery"></div><p role="status" data-photo-status></p><label for="product-photo-cover">${tr('Cover photo','صورة الغلاف')}</label>
+    <select id="product-photo-cover" name="photoCover"><option value="0">${tr('Photo 1 (default)','الصورة ١ (الافتراضية)')}</option></select></fieldset>`;
+  const photoError=()=>Error(tr('Choose up to three standard JPEG, PNG or WebP images, each no larger than 10 MB.','اختر حتى ٣ صور JPEG أو PNG أو WebP، كل صورة لا تتجاوز ١٠ ميغابايت.'));
+  async function encodeProductPhoto(file){
+    if(!file||!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size<1||file.size>10*1024*1024)throw photoError();
+    const url=await new Promise((resolve,reject)=>{
+      const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(photoError());reader.readAsDataURL(file);
+    });
+    const image=await new Promise((resolve,reject)=>{
+      const el=new Image();el.onload=()=>resolve(el);el.onerror=()=>reject(photoError());el.src=url;
+    });
+    if(!image.naturalWidth||!image.naturalHeight||image.naturalWidth*image.naturalHeight>40000000)throw photoError();
+    const canvas=document.createElement('canvas'), ctx=canvas.getContext('2d',{alpha:false});
+    if(!ctx)throw photoError();
+    for(const [size,quality] of [[1200,.85],[1000,.74],[800,.68],[600,.58]]){
+      const scale=Math.min(1,size/Math.max(image.naturalWidth,image.naturalHeight));
+      canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
+      ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0,canvas.width,canvas.height);
+      const result=canvas.toDataURL('image/jpeg',quality);
+      if(result.startsWith('data:image/jpeg;base64,')&&result.length-23<=190000)return result.slice(23);
+    }
+    throw photoError();
+  }
+  async function preparePhotos(files){
+    if(files.length>3)throw photoError();
+    const ready=[];
+    for(const file of files)ready.push(await encodeProductPhoto(file));
+    return ready;
+  }
+  function beginPhotoDraft(form){
+    const files=[...(form.elements?.photoFiles?.files||[])], state={files,photos:null,error:null};
+    const status=form.querySelector('[data-photo-status]'),preview=form.querySelector('[data-photo-preview]');
+    const cover=form.elements.photoCover;
+    if(status)status.textContent=files.length?tr('Preparing images…','جارٍ تجهيز الصور…'):'';
+    if(preview)preview.replaceChildren();
+    if(cover)cover.innerHTML=opt('0',tr('Photo 1 (default)','الصورة ١ (الافتراضية)'));
+    photoDrafts.set(form,state);
+    state.pending=preparePhotos(files).then(photos=>{
+      state.photos=photos;
+      if(photoDrafts.get(form)!==state)return;
+      if(status)status.textContent=photos.length?tr('Choose the cover. Photos upload when you save.','اختر الغلاف. تُرفع الصور عند الحفظ.'):'';
+      if(cover&&photos.length)cover.innerHTML=photos.map((_,i)=>opt(String(i),tr('Photo','الصورة')+' '+number(i+1))).join('');
+      if(preview)preview.innerHTML=photos.map((photo,i)=>`<img width="70" height="56" src="data:image/jpeg;base64,${photo}" alt="${tr('Photo','الصورة')} ${number(i+1)}">`).join('');
+    },error=>{state.error=error;if(photoDrafts.get(form)===state&&status)status.textContent=error.message;});
+  }
+  async function orderedProductPhotos(form){
+    const files=[...(form.elements?.photoFiles?.files||[])];
+    if(!files.length)return [];
+    const state=photoDrafts.get(form);
+    const matched=state&&state.files.length===files.length&&files.every((f,i)=>state.files[i]===f);
+    if(matched){await state.pending;if(state.error)throw state.error;}
+    const photos=matched?state.photos:await preparePhotos(files);
+    const selected=Number(form.elements?.photoCover?.value||'0'), index=Number.isInteger(selected)&&selected>=0&&selected<photos.length?selected:0;
+    return [photos[index],...photos.filter((_,i)=>i!==index)];
+  }
   function crm(){
     const intro=header(tr('05 · CRM','٠٥ · علاقات العملاء'),tr('Seller workspace','مساحة البائع'),tr('Manage your storefront, requests, fictional contacts and follow-up. Only this seller can access its records.','أدر متجرك، طلباتك، والعملاء الوهميين ومتابعتهم. لا يصل إلى سجلاتك إلا بائع هذا المتجر.'))+demo();
     if(!st.seller) return intro+sellerLogin();
     const demoInfo=st.demoSeller?`<section class="sample-strip"><div><strong>${tr('Private fictional seller demo','مساحة بائع وهمية خاصة')}</strong><p>${tr('Only your demo session can see its records. Never enter a real name or phone number.','سجلات هذه المساحة متاحة لجلستك التجريبية فقط. لا تُدخل اسمًا أو رقم هاتف حقيقيًا.')}</p></div>${btn(tr('Fill sample contact','عبّئ سجلًا تجريبيًا'),'alt','data-crm-example="1"')}</section>`:'';
-    return intro+demoInfo+`<div class="panel inline between"><div><strong>${html(display(st.seller))}</strong><span class="loc">${html(cit(st.seller.city))}</span></div>${btn(tr('Sign out','سجّل الخروج'),'outline','data-logout="1"')}</div><br><div class="pair">${box(tr('Add storefront product','أضف منتجًا للمتجر'),`<form data-form="product">${input(tr('Product name (English)','اسم المنتج بالإنجليزي'),'name','required maxlength="100"')}${input(tr('Product name (Arabic)','اسم المنتج بالعربي'),'arabic','required maxlength="100" lang="ar"')}${input(tr('Price (AED)','السعر بالدرهم'),'price','required min="0.01" max="100000" step="0.01"','number')}${select(tr('Category','الفئة'),'category',Object.keys(categories).filter(k=>k!=='all').map(k=>opt(k,title(categories[k]))).join(''))}${select(tr('Availability','التوفر'),'availability',['available','limited','unavailable'].map(k=>opt(k,availability({availability:k}))).join(''))}${textarea(tr('Description (English)','الوصف بالإنجليزي'),'description','maxlength="220"')}${textarea(tr('Description (Arabic)','الوصف بالعربي'),'descriptionAr','maxlength="220" lang="ar"')}${submit(tr('Publish example product','اعرض المنتج التجريبي'))}</form>`)}${box(tr('Incoming demo requests','الطلبات التجريبية الواردة'),requestSection(st.sellerRows,true))}</div><br><div class="pair">${box(tr('New customer record','سجل عميل جديد'),`<form data-form="crm">${input(tr('Fictional display name','اسم عرض وهمي'),'name','required maxlength="70"', 'text',st.crmDraft?.name||'')}${input(tr('Follow-up date','تاريخ المتابعة'),'followup','','date',st.crmDraft?.followup||'')}${textarea(tr('Note (no personal details)','ملاحظة بدون بيانات شخصية'),'note','maxlength="300"',st.crmDraft?.note||'')}${checkbox(tr('This fictional record is approved for CRM follow-up.','هذه موافقة تسجيل ومتابعة للسجل الوهمي.'))}${submit(tr('Save contact','احفظ السجل'))}</form>`)}${box(tr('Customer consent and follow-up','موافقة العملاء ومتابعتهم'),crmContacts())}</div>`+insightPanel(st.aiSeller,true);
+    return intro+demoInfo+`<div class="panel inline between"><div><strong>${html(display(st.seller))}</strong><span class="loc">${html(cit(st.seller.city))}</span></div>${btn(tr('Sign out','سجّل الخروج'),'outline','data-logout="1"')}</div><br><div class="pair">${box(tr('Add storefront product','أضف منتجًا للمتجر'),`<form data-form="product">${input(tr('Product name (English)','اسم المنتج بالإنجليزي'),'name','required maxlength="100"')}${input(tr('Product name (Arabic)','اسم المنتج بالعربي'),'arabic','required maxlength="100" lang="ar"')}${input(tr('Price (AED)','السعر بالدرهم'),'price','required min="0.01" max="100000" step="0.01"','number')}${select(tr('Category','الفئة'),'category',Object.keys(categories).filter(k=>k!=='all').map(k=>opt(k,title(categories[k]))).join(''))}${select(tr('Availability','التوفر'),'availability',['available','limited','unavailable'].map(k=>opt(k,availability({availability:k}))).join(''))}${textarea(tr('Description (English)','الوصف بالإنجليزي'),'description','maxlength="220"')}${textarea(tr('Description (Arabic)','الوصف بالعربي'),'descriptionAr','maxlength="220" lang="ar"')}${photoFields()}${submit(tr('Publish example product','اعرض المنتج التجريبي'))}</form>`)}${box(tr('Incoming demo requests','الطلبات التجريبية الواردة'),requestSection(st.sellerRows,true))}</div><br><div class="pair">${box(tr('New customer record','سجل عميل جديد'),`<form data-form="crm">${input(tr('Fictional display name','اسم عرض وهمي'),'name','required maxlength="70"', 'text',st.crmDraft?.name||'')}${input(tr('Follow-up date','تاريخ المتابعة'),'followup','','date',st.crmDraft?.followup||'')}${textarea(tr('Note (no personal details)','ملاحظة بدون بيانات شخصية'),'note','maxlength="300"',st.crmDraft?.note||'')}${checkbox(tr('This fictional record is approved for CRM follow-up.','هذه موافقة تسجيل ومتابعة للسجل الوهمي.'))}${submit(tr('Save contact','احفظ السجل'))}</form>`)}${box(tr('Customer consent and follow-up','موافقة العملاء ومتابعتهم'),crmContacts())}</div>`+insightPanel(st.aiSeller,true);
   }
   function marketing(){
     const sample=`<section class="sample-strip"><div><strong>${tr('Try one product in both languages','جرّب منتجًا واحدًا باللغتين')}</strong><p>${tr('Generate two ready-to-copy drafts for Khalas dates. Nothing is sent.','أنشئ مسودتين جاهزتين للنسخ عن تمر الخلاص. لن تُرسل أي رسالة.')}</p></div>${btn(tr('Generate bilingual sample','أنشئ مثالًا باللغتين'),'alt','data-marketing-example="1"')}</section>`;
@@ -362,6 +424,7 @@
   root.addEventListener('change',ev=>{
     const el=ev.target, form=el.closest('form');
     if (form?.dataset.form==='request' && el.name==='slug')requestProducts(form);
+    if(form?.dataset.form==='product'&&el.name==='photoFiles')beginPhotoDraft(form);
   });
   const format = form => Object.fromEntries(new FormData(form));
   function setBusy(el, yes){
@@ -383,7 +446,8 @@
         await api('sellers/'+mode,'POST',values); await getSession(); await getMarket(); await viewData(); render();
         flash(tr('Welcome to your seller workspace.','أهلًا بك في مساحة البائع.'));
       } else if(mode==='product'){
-        await api('products','POST',{name:values.name,arabic:values.arabic,price:Number(values.price),category:values.category,availability:values.availability,description:values.description,descriptionAr:values.descriptionAr}); await getMarket();form.reset();render();
+        const photos=await orderedProductPhotos(form);
+        await api('products','POST',{name:values.name,arabic:values.arabic,price:Number(values.price),category:values.category,availability:values.availability,description:values.description,descriptionAr:values.descriptionAr,...(photos.length?{photos}:{})}); await getMarket();form.reset();render();
         flash(tr('Product added to the storefront.','أُضيف المنتج إلى المتجر.'));
       } else if(mode==='crm'){
         await api('crm','POST',{name:values.name,consent:values.consent==='yes',note:values.note,followup:values.followup});
@@ -402,6 +466,11 @@
   root.addEventListener('click',async event=>{
     const button=event.target.closest('button');if(!button || button.disabled)return;
     const d=button.dataset;
+    if(d.showPhoto&&photoPath.test(d.showPhoto)){
+      const card=button.closest('article'),cover=card?.querySelector('[data-cover-photo]');
+      if(cover){cover.src=d.showPhoto;for(const thumb of card.querySelectorAll('[data-show-photo]'))thumb.setAttribute('aria-pressed',String(thumb===button));}
+      return;
+    }
     if(d.retry){await boot();return;}
     if(d.all){st.selection=null;st.selectedProduct=null;st.openedRequest=null;st.query='';st.category='all';history.replaceState({},'','/');render();document.querySelector('#catalog-search')?.focus();return;}
     if(d.tour){await openPage(d.tour);return;}
