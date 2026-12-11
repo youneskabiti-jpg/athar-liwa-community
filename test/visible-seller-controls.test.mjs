@@ -13,7 +13,7 @@ test('seller management and refresh are visible header controls with a direct UR
  assert.match(js,/Seller management','إدارة البائعين'/);
 });
 const start=js.indexOf('  const editedForms=new WeakSet'); 
-const end=js.indexOf("  nav.addEventListener('click'",start);
+const end=js.indexOf("  if(backButton)backButton.addEventListener('click'",start);
 const refresh=js.slice(start,end);
 test('refresh blocks saves and protects unsaved form data',()=>{
  for(const [busy,dirty,allow,reloads,prompt] of [[false,false,false,1,0],[false,true,false,0,1],[false,true,true,1,1],[true,true,true,0,0]]){
