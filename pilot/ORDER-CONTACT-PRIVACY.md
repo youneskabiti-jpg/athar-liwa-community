@@ -1,0 +1,6 @@
+# Optional demo-order contact details
+Only the repeat-order form accepts optional contact information. A separate unticked consent field discloses that the chosen seller can view the shared details in the order and the seller CRM. No consent or details are needed for anonymous orders. The public demo intentionally rejects real contact details: use Demo Buyer 1 / عميل تجريبي ١, 0000000000 and Demo Address 1 / عنوان تجريبي ١, independently or together. No messages or deliveries are made from the demo.
+
+The private order-contact table uses the order's UUID. Order creation and contact storage are transactional. Only the authenticated owning seller can read the details through CRM or remove them without changing order status; the visitor can withdraw the entire order and the database deletes the details. Neither normal CRM storage/AI, the visitor request response, public market, nor metrics receive these values. The CRM renders an explicit Customers from orders section. Buyer orders left anonymous never generate a row.
+
+This branch does not enable a real-data pilot or alter Railway. Back up and validate the isolated migration before deployment. Any real-data collection needs consent, retention and security planning separately.

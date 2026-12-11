@@ -61,14 +61,15 @@ function credential(req,name) {
 async function body(req,url) {
  if (req.headers.get('origin') !== url.origin) fail(403,'Same-origin request required.');
  if ((req.headers.get('content-type')||'').split(';')[0].trim().toLowerCase() !== 'application/json') fail(415,'Use JSON.');
- if (Number(req.headers.get('content-length')) > 8192) fail(413,'Request too large.');
+ const maximum=url.pathname==='/api/products'&&req.method==='POST'?560*1024:8192;
+ if (Number(req.headers.get('content-length')) > maximum) fail(413,'Request too large.');
  const reader=req.body?.getReader();
  if (!reader) fail(400,'JSON body required.');
  const decoder=new TextDecoder(); let len=0, data='';
  for (;;) {
   const {value,done}=await reader.read(); if(done) break;
   len += value.byteLength;
-  if (len>8192) { await reader.cancel(); fail(413,'Request too large.'); }
+  if (len>maximum) { await reader.cancel(); fail(413,'Request too large.'); }
   data += decoder.decode(value,{stream:true});
  }
  data += decoder.decode();
@@ -155,26 +156,102 @@ const demoDetails = {
  honey:{category:'honey',availability:'limited',description:'A jar of honey for breakfast, warm drinks or a simple gift.',descriptionAr:'مرطبان عسل للفطور والمشروبات الدافئة أو كهدية بسيطة.'},
  coffee:{category:'coffee',availability:'available',description:'Arabic coffee with cardamom notes, made for the shared pot.',descriptionAr:'قهوة عربية بلمسة هيل، مناسبة للتقديم في الدلّة ومشاركتها.'}
 };
+const photoURL=(id,slot)=>'/media/products/'+id+'/'+slot+'.jpg';
+function photoPair(productId,count){
+ const photos=Array.from({length:Math.max(0,Math.min(3,Number(count)||0))},(_,slot)=>photoURL(productId,slot));
+ return photos.length?{image:photos[0],photos}:{};
+}
+// Accept the simple baseline format produced by the browser canvas. Strip all
+// auxiliary/comment segments so original metadata is never saved or published.
+function cleanJPEG(value){
+ const invalid=()=>fail(400,'Choose up to three clear, standard product images.');
+ if(typeof value!=='string'||value.length>192*1024||value.length%4||!/^[A-Za-z0-9+/]+={0,2}$/.test(value))invalid();
+ let raw;
+ try{raw=atob(value);}catch{invalid();}
+ if(raw.length>140*1024||raw.length<24)invalid();
+ const byte=n=>raw.charCodeAt(n), u16=n=>byte(n)*256+byte(n+1);
+ if(u16(0)!==0xffd8)invalid();
+ let cursor=2, clean=raw.slice(0,2), frame=false, quantization=false, huffman=false, segments=0;
+ while(cursor+4<=raw.length){
+  if(++segments>64||byte(cursor)!==255)invalid();
+  const marker=byte(cursor+1), length=u16(cursor+2), end=cursor+2+length;
+  if(length<2||end>raw.length)invalid();
+  if(marker===0xc0){
+   if(frame||length!==17||byte(cursor+4)!==8||byte(cursor+9)!==3)invalid();
+   const height=u16(cursor+5), width=u16(cursor+7);
+   if(height<1||width<1||height>1200||width>1200||height*width>1440000)invalid();
+   frame=true;
+  }else if(marker===0xdb)quantization=true;
+  else if(marker===0xc4)huffman=true;
+  else if(marker===0xdd){if(length!==4)invalid();}
+  else if(marker===0xda){
+   if(!frame||!quantization||!huffman||length!==12||byte(cursor+4)!==3)invalid();
+   for(let i=end;i<raw.length;i++){
+    if(byte(i)!==255)continue;
+    const next=byte(++i);
+    if(next===0||next>=0xd0&&next<=0xd7)continue;
+    if(next===0xd9&&i===raw.length-1&&i>end+1)return btoa(clean+raw.slice(cursor));
+    invalid();
+   }
+   invalid();
+  }else if(marker>=0xe0&&marker<=0xef||marker===0xfe){
+   cursor=end;
+   continue;
+  }else invalid();
+  clean+=raw.slice(cursor,end);
+  cursor=end;
+ }
+ invalid();
+}
+function productPhotoInputs(value){
+ if(value===undefined)return [];
+ if(!Array.isArray(value)||value.length>3)fail(400,'Choose up to three clear, standard product images.');
+ return value.map(cleanJPEG);
+}
+
+const packChoices={dates:['1kg'],coffee:['1kg'],honey:['500ml','1l'],other:[]};
+function packFor(category, value){
+ if(value===undefined||value===null||value==='')return null;
+ if(!packChoices[category].includes(value))fail(400,'Choose a valid package size for this product category.');
+ return value;
+}
 function productView(p) {
  const seed=Object.hasOwn(demoDetails,p.id)?demoDetails[p.id]:null;
  const category=p.category==='other'&&seed?seed.category:(p.category||'other');
  return {id:p.id,name:p.name,arabic:p.arabic,price:p.price_cents/100,
   description:p.description??seed?.description??'Ask the seller for product details.',
   descriptionAr:p.description_ar??seed?.descriptionAr??'اسأل البائع عن تفاصيل المنتج.',
-  category,availability:p.availability??seed?.availability??null,image:images[category]??images.other};
+  category,availability:p.availability??seed?.availability??null,image:images[category]??images.other,...(p.pack_size?{packSize:p.pack_size}:{}),...photoPair(p.id,p.photo_count)};
 }
 function productChoice(value, choices, fallback, label) {
  if(value===undefined||value===null||value==='') return fallback;
  if(!choices.has(value))fail(400,`Invalid ${label}.`);
  return value;
 }
-const productCols='id,slug,name,arabic,price_cents,description,description_ar,category,availability';
+const productCols='id,slug,name,arabic,price_cents,description,description_ar,category,availability,pack_size';
 const requestCols = 'id,kind,slug,product,city,quantity,status,created';
+const requestColsScoped=requestCols.split(',').map(key=>'r.'+key).join(',');
+const ORDER_DETAILS_CONSENT='athar-demo-order-details-v1';
+function demoOrderDetails(data){
+ const o={};
+ for(const key of ['customerName','customerPhone','customerAddress']){
+  if(data[key]!==undefined&&typeof data[key]!=='string')fail(400,'Use fictional demo contact details only.');
+  o[key]=data[key]?.trim()||'';
+ }
+ if(!Object.values(o).some(Boolean))return null;
+ if(data.kind!=='order'||data.shareOrderDetails!==true)fail(400,'Separate consent to share order details with this seller is required.');
+ if((o.customerName&&!/^(?:Demo Buyer|عميل تجريبي) [0-9٠-٩]{1,3}$/.test(o.customerName))||
+    (o.customerAddress&&!/^(?:Demo Address|عنوان تجريبي) [0-9٠-٩]{1,3}$/.test(o.customerAddress))||
+    (o.customerPhone&&o.customerPhone!=='0000000000'))
+   fail(400,'Only clearly fictional contact details are accepted in this demo.');
+ return o;
+}
+const orderDetailsView=d=>({name:d.customer_name||'',phone:d.customer_phone||'',address:d.customer_address||''});
 const slugFor = n => (n.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,35)||'seller')+'-'+id().slice(0,8);
 const isId = v => typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v);
 async function publicMarket(db){
  const rows=await all(db,'SELECT slug,name,arabic,city FROM sellers WHERE demo_private=0 ORDER BY created,slug LIMIT 100');
- const products=await all(db,`SELECT ${productCols} FROM products WHERE slug IN (SELECT slug FROM sellers WHERE demo_private=0) ORDER BY name LIMIT 2000`);
+ const products=await all(db,`SELECT ${productCols},(SELECT COUNT(*) FROM product_photos WHERE product_id=products.id) photo_count FROM products WHERE slug IN (SELECT slug FROM sellers WHERE demo_private=0) ORDER BY name LIMIT 2000`);
  return rows.map(s=>({...sellerView(s),products:products.filter(p=>p.slug===s.slug).map(productView)}));
 }
 async function api(req, env, url) {
@@ -210,10 +287,14 @@ async function api(req, env, url) {
  }
  if(mode==='GET'&&path==='/api/crm'){
   const s=await seller(db,req,true);
-  const [contacts,requests]=await Promise.all([
+  const [contacts,requests,orderContacts]=await Promise.all([
    all(db,'SELECT id,name,note,followup,created,consented_at,revoked_at,consent_version FROM crm WHERE slug=? ORDER BY created DESC LIMIT 200',s.slug),
-   all(db,`SELECT ${requestCols} FROM requests WHERE slug=? ORDER BY created DESC LIMIT 200`,s.slug)]);
-  return ok({contacts:contacts.map(c=>({...c,consent:!c.revoked_at,revoked:Boolean(c.revoked_at),consentedAt:c.consented_at,revokedAt:c.revoked_at})),requests});
+   all(db,`SELECT ${requestCols} FROM requests WHERE slug=? ORDER BY created DESC LIMIT 200`,s.slug),
+   all(db,`SELECT ${requestColsScoped},c.customer_name,c.customer_phone,c.customer_address,c.consented_at,c.consent_version FROM order_contact_details c JOIN requests r ON r.id=c.request_id WHERE r.slug=? AND r.status!='withdrawn' ORDER BY r.created DESC LIMIT 200`,s.slug)]);
+  const scopedDetails=new Map(orderContacts.map(d=>[d.id,orderDetailsView(d)]));
+  return ok({sellerSlug:s.slug,contacts:contacts.map(c=>({...c,consent:!c.revoked_at,revoked:Boolean(c.revoked_at),consentedAt:c.consented_at,revokedAt:c.revoked_at})),
+   orderContacts:orderContacts.map(d=>({id:d.id,contact:orderDetailsView(d),consentedAt:d.consented_at,consentVersion:d.consent_version})),
+   requests:requests.map(r=>scopedDetails.has(r.id)?{...r,contact:scopedDetails.get(r.id)}:r)});
  }
  if(mode==='GET'&&path==='/api/impact'){
   const [sellerCount,productCount,favoritesCount,byKind,byCity]=await Promise.all([
@@ -308,8 +389,14 @@ async function api(req, env, url) {
   const descriptionAr=optional(data.descriptionAr,220,'Arabic description')||null;
   const category=productChoice(data.category,categories,'other','category');
   const availability=productChoice(data.availability,availabilityValues,null,'availability');
-  await run(db,'INSERT INTO products(id,slug,name,arabic,price_cents,description,description_ar,category,availability) VALUES(?,?,?,?,?,?,?,?,?)',product,s.slug,n,ar,p,description,descriptionAr,category,availability);
-  return ok({product:productView({id:product,name:n,arabic:ar,price_cents:p,description,description_ar:descriptionAr,category,availability})},201);
+  if(data.photos!==undefined)await limit(req,db,'listing-with-photos',12);
+  const photographs=productPhotoInputs(data.photos);
+  const pack_size=packFor(category,data.packSize);
+  const listing=stmt(db,'INSERT INTO products(id,slug,name,arabic,price_cents,description,description_ar,category,availability,pack_size) VALUES(?,?,?,?,?,?,?,?,?,?)',[product,s.slug,n,ar,p,description,descriptionAr,category,availability,pack_size]);
+  if(photographs.length){
+   await db.batch([listing,...photographs.map((photo,slot)=>stmt(db,'INSERT INTO product_photos(product_id,slot,jpeg) VALUES(?,?,?)',[product,slot,photo]))]);
+  }else await listing.run();
+  return ok({product:productView({id:product,name:n,arabic:ar,price_cents:p,description,description_ar:descriptionAr,category,availability,pack_size,photo_count:photographs.length})},201);
  }
  if(mode==='POST'&&path==='/api/favorites'){
   await limit(req,db,'favorite',80);
@@ -325,13 +412,18 @@ async function api(req, env, url) {
   await limit(req,db,'request',30);
   if(!kindSet.has(data.kind))fail(400,'Unknown request type.');
   if(data.consent!==true)fail(400,'Explicit demo consent is required.');
+  const contact=demoOrderDetails(data);
   const slug=required(data.slug,90,'seller'),product=required(data.product,90,'product'),location=city(data.city),qty=Number(data.quantity);
   if(!['string','number'].includes(typeof data.quantity)||!Number.isInteger(qty)||qty<1||qty>100)fail(400,'Choose a quantity from 1 to 100.');
   const listing=await first(db,'SELECT p.id,p.availability FROM products p JOIN sellers s ON s.slug=p.slug WHERE p.slug=? AND p.id=? AND s.demo_private=0',slug,product);
   if(!listing) fail(404,'Product not found for this seller.');
   if(listing.availability==='unavailable') fail(409,'This product is currently unavailable.');
   const visitor=await shopper(db,req,cookies,true), requestId=id();
-  await run(db,'INSERT INTO requests(id,visitor,slug,product,kind,city,quantity,consent_version) VALUES(?,?,?,?,?,?,?,?)',requestId,visitor,slug,product,data.kind,location,qty,CONSENT);
+  const insert=stmt(db,'INSERT INTO requests(id,visitor,slug,product,kind,city,quantity,consent_version) VALUES(?,?,?,?,?,?,?,?)',[requestId,visitor,slug,product,data.kind,location,qty,CONSENT]);
+  if(contact){
+   await db.batch([insert,stmt(db,'INSERT INTO order_contact_details(request_id,customer_name,customer_phone,customer_address,consent_version) VALUES(?,?,?,?,?)',
+    [requestId,contact.customerName,contact.customerPhone,contact.customerAddress,ORDER_DETAILS_CONSENT])]);
+  }else await insert.run();
   const request=await first(db,`SELECT ${requestCols} FROM requests WHERE id=?`,requestId);
   return ok({id:requestId,request},201);
  }
@@ -355,7 +447,11 @@ async function api(req, env, url) {
   if(!isId(contactId)) fail(404,'Contact not found.');
   if(data.revoke===true){
    const r=await run(db,"UPDATE crm SET name='[withdrawn]',note='',followup='',consent_version=NULL,revoked_at=? WHERE slug=? AND id=? AND revoked_at IS NULL",stamp(),s.slug,contactId);
-   if(!r.meta.changes) fail(404,'Active contact not found.'); return ok({ok:true});
+   if(!r.meta.changes){
+    const deleted=await run(db,'DELETE FROM order_contact_details WHERE request_id IN (SELECT id FROM requests WHERE id=? AND slug=?)',contactId,s.slug);
+    if(!deleted.meta.changes)fail(404,'Active contact not found.');
+   }
+   return ok({ok:true});
   }
   if(!Object.hasOwn(data,'note')&&!Object.hasOwn(data,'followup')) fail(400,'Nothing to update.');
   const note=Object.hasOwn(data,'note')?optional(data.note,300,'note'):null, when=Object.hasOwn(data,'followup')?followup(data.followup):null;
@@ -385,6 +481,18 @@ export default {
    const url=new URL(req.url);
    if(url.pathname.startsWith('/api/'))return await api(req,env,url);
    if(!['GET','HEAD'].includes(req.method))return json({error:'Method not allowed.'},405);
+   if(url.pathname.startsWith('/media/products/')){
+    const match=/^\/media\/products\/([0-9a-f-]{36})\/([012])\.jpg$/.exec(url.pathname);
+    if(!match||!isId(match[1])||url.search)fail(404,'Not found.');
+    if(!env.DB)fail(503,'Database not configured.');
+    const row=await first(env.DB,'SELECT ph.jpeg FROM product_photos ph JOIN products p ON p.id=ph.product_id JOIN sellers s ON s.slug=p.slug WHERE ph.product_id=? AND ph.slot=? AND s.demo_private=0',match[1],Number(match[2]));
+    if(!row)fail(404,'Not found.');
+    return new Response(req.method==='HEAD'?null:Uint8Array.from(atob(row.jpeg),x=>x.charCodeAt(0)),{headers:{
+     'content-type':'image/jpeg','cache-control':'public,max-age=300','cross-origin-resource-policy':'same-origin',
+     'x-content-type-options':'nosniff','content-security-policy':"default-src 'none'; sandbox",
+     'referrer-policy':'no-referrer','x-frame-options':'DENY'
+    }});
+   }
    if(url.pathname==='/qr'){
     const slug=url.searchParams.get('slug');
     if(!/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(slug??''))return json({error:'Invalid seller slug.'},400);
