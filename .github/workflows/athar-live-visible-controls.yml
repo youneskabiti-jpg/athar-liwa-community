@@ -1,0 +1,30 @@
+name: Verify ATHAR controls on the public URL
+on:
+  push:
+    branches: [verify-athar-visible-controls-https]
+permissions:
+  contents: read
+jobs:
+  https:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Check demo public controls (read-only)
+        env:
+          HOST: https://athar-365-production.up.railway.app
+        run: |
+          set -euo pipefail
+          for n in {1..10}; do
+            if curl --max-time 12 --fail --silent --show-error "$HOST/?view=crm" -o /tmp/athar.html && grep -Fq 'id="athar-refresh"' /tmp/athar.html; then break; fi
+            sleep 7
+          done
+          grep -Fq 'id="seller-entry"' /tmp/athar.html
+          grep -Fq 'href="/?view=crm"' /tmp/athar.html
+          grep -Fq 'id="athar-refresh"' /tmp/athar.html
+          curl --max-time 12 --fail --silent --show-error "$HOST/app.js?v=nav2" -o /tmp/athar.js
+          grep -Fq "Seller management" /tmp/athar.js
+          curl --max-time 12 --fail --silent --show-error "$HOST/api/health" -o /tmp/health.json
+          grep -Fq '"ok":true' /tmp/health.json
+          curl --max-time 12 --fail --silent --show-error "$HOST/qr?slug=oasis-dates" -o /tmp/qr.svg
+          grep -Fq '<svg' /tmp/qr.svg
+          printf '%s\n' 'Public HTTPS, refresh, seller entry, backend health and seller QR all returned expected responses.'
