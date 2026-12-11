@@ -209,11 +209,28 @@ function productPhotoInputs(value){
  return value.map(cleanJPEG);
 }
 
-const packChoices={dates:['1kg'],coffee:['1kg'],honey:['500ml','1l'],other:[]};
+const packChoices={dates:['1kg'],coffee:['1kg'],honey:['500ml','1l'],other:['1kg','500ml','1l']};
 function packFor(category, value){
  if(value===undefined||value===null||value==='')return null;
  if(!packChoices[category].includes(value))fail(400,'Choose a valid package size for this product category.');
  return value;
+}
+function orderPack(listing,slug,product,value){
+ const supplied=value!==undefined&&value!==null&&value!=='';
+ if(listing.pack_size){
+  if(supplied&&value!==listing.pack_size)fail(400,'Package size does not match this listing.');
+  return listing.pack_size;
+ }
+ if(!supplied)return null;
+ const demo=(slug==='oasis-dates'&&product==='dates'||slug==='liwa-coffee'&&product==='coffee')?['1kg']:
+   slug==='dune-honey'&&product==='honey'?['500ml','1l']:[];
+ if(!demo.includes(value))fail(400,'Choose an available package size.');
+ return value;
+}
+function stockValue(v){
+ if(v===undefined||v===null||v==='')return null;
+ if(!['number','string'].includes(typeof v)||!/^\d{1,5}$/.test(String(v)))fail(400,'Enter a stock quantity from 0 to 99999 packs.');
+ return Number(v);
 }
 function productView(p) {
  const seed=Object.hasOwn(demoDetails,p.id)?demoDetails[p.id]:null;
@@ -221,15 +238,15 @@ function productView(p) {
  return {id:p.id,name:p.name,arabic:p.arabic,price:p.price_cents/100,
   description:p.description??seed?.description??'Ask the seller for product details.',
   descriptionAr:p.description_ar??seed?.descriptionAr??'اسأل البائع عن تفاصيل المنتج.',
-  category,availability:p.availability??seed?.availability??null,image:images[category]??images.other,...(p.pack_size?{packSize:p.pack_size}:{}),...photoPair(p.id,p.photo_count)};
+  category,availability:p.stock_packs===0?'unavailable':p.availability??seed?.availability??null,image:images[category]??images.other,...(p.pack_size?{packSize:p.pack_size}:{}),...(p.stock_packs!=null?{stockPacks:p.stock_packs}:{}),...photoPair(p.id,p.photo_count)};
 }
 function productChoice(value, choices, fallback, label) {
  if(value===undefined||value===null||value==='') return fallback;
  if(!choices.has(value))fail(400,`Invalid ${label}.`);
  return value;
 }
-const productCols='id,slug,name,arabic,price_cents,description,description_ar,category,availability,pack_size';
-const requestCols = 'id,kind,slug,product,city,quantity,status,created';
+const productCols='id,slug,name,arabic,price_cents,description,description_ar,category,availability,pack_size,stock_packs';
+const requestCols = 'id,kind,slug,product,city,quantity,status,created,pack_size';
 const requestColsScoped=requestCols.split(',').map(key=>'r.'+key).join(',');
 const ORDER_DETAILS_CONSENT='athar-demo-order-details-v1';
 function demoOrderDetails(data){
@@ -391,12 +408,12 @@ async function api(req, env, url) {
   const availability=productChoice(data.availability,availabilityValues,null,'availability');
   if(data.photos!==undefined)await limit(req,db,'listing-with-photos',12);
   const photographs=productPhotoInputs(data.photos);
-  const pack_size=packFor(category,data.packSize);
-  const listing=stmt(db,'INSERT INTO products(id,slug,name,arabic,price_cents,description,description_ar,category,availability,pack_size) VALUES(?,?,?,?,?,?,?,?,?,?)',[product,s.slug,n,ar,p,description,descriptionAr,category,availability,pack_size]);
+  const pack_size=packFor(category,data.packSize),stock_packs=stockValue(data.stockPacks);
+  const listing=stmt(db,'INSERT INTO products(id,slug,name,arabic,price_cents,description,description_ar,category,availability,pack_size,stock_packs) VALUES(?,?,?,?,?,?,?,?,?,?,?)',[product,s.slug,n,ar,p,description,descriptionAr,category,availability,pack_size,stock_packs]);
   if(photographs.length){
    await db.batch([listing,...photographs.map((photo,slot)=>stmt(db,'INSERT INTO product_photos(product_id,slot,jpeg) VALUES(?,?,?)',[product,slot,photo]))]);
   }else await listing.run();
-  return ok({product:productView({id:product,name:n,arabic:ar,price_cents:p,description,description_ar:descriptionAr,category,availability,pack_size,photo_count:photographs.length})},201);
+  return ok({product:productView({id:product,name:n,arabic:ar,price_cents:p,description,description_ar:descriptionAr,category,availability,pack_size,stock_packs,photo_count:photographs.length})},201);
  }
  if(mode==='POST'&&path==='/api/favorites'){
   await limit(req,db,'favorite',80);
@@ -415,11 +432,13 @@ async function api(req, env, url) {
   const contact=demoOrderDetails(data);
   const slug=required(data.slug,90,'seller'),product=required(data.product,90,'product'),location=city(data.city),qty=Number(data.quantity);
   if(!['string','number'].includes(typeof data.quantity)||!Number.isInteger(qty)||qty<1||qty>100)fail(400,'Choose a quantity from 1 to 100.');
-  const listing=await first(db,'SELECT p.id,p.availability FROM products p JOIN sellers s ON s.slug=p.slug WHERE p.slug=? AND p.id=? AND s.demo_private=0',slug,product);
+  const listing=await first(db,'SELECT p.id,p.availability,p.pack_size,p.stock_packs FROM products p JOIN sellers s ON s.slug=p.slug WHERE p.slug=? AND p.id=? AND s.demo_private=0',slug,product);
   if(!listing) fail(404,'Product not found for this seller.');
-  if(listing.availability==='unavailable') fail(409,'This product is currently unavailable.');
+  if(listing.availability==='unavailable'||listing.stock_packs===0) fail(409,'This product is currently unavailable.');
+  if(data.kind!=='box'&&listing.stock_packs!=null&&qty>listing.stock_packs)fail(409,'Requested quantity exceeds the available packs.');
+  const pack_size=data.kind==='box'?null:orderPack(listing,slug,product,data.packSize);
   const visitor=await shopper(db,req,cookies,true), requestId=id();
-  const insert=stmt(db,'INSERT INTO requests(id,visitor,slug,product,kind,city,quantity,consent_version) VALUES(?,?,?,?,?,?,?,?)',[requestId,visitor,slug,product,data.kind,location,qty,CONSENT]);
+  const insert=stmt(db,'INSERT INTO requests(id,visitor,slug,product,kind,city,quantity,consent_version,pack_size) VALUES(?,?,?,?,?,?,?,?,?)',[requestId,visitor,slug,product,data.kind,location,qty,CONSENT,pack_size]);
   if(contact){
    await db.batch([insert,stmt(db,'INSERT INTO order_contact_details(request_id,customer_name,customer_phone,customer_address,consent_version) VALUES(?,?,?,?,?)',
     [requestId,contact.customerName,contact.customerPhone,contact.customerAddress,ORDER_DETAILS_CONSENT])]);
