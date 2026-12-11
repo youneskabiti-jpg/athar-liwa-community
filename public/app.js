@@ -60,11 +60,12 @@
     let payload;
     try { payload = await res.json(); }
     catch { throw Error(tr('Server is temporarily unavailable.','الخادم غير متاح مؤقتًا.')); }
-    if (!res.ok) {if (res.status===401&&path==='crm') {st.seller=null;st.contactRows=[];st.sellerRows=[];} throw Error(st.lang==='ar'?(Object.hasOwn(arabicErrors,payload.error)?arabicErrors[payload.error]:arabicStatus[res.status]||'حاول مرة أخرى بعد قليل.'):(payload.error||'Try again in a moment.'));}
+    if (!res.ok) {if (res.status===401&&path==='crm') {st.seller=null;st.contactRows=[];st.sellerRows=[];st.orderContacts=[];} throw Error(st.lang==='ar'?(Object.hasOwn(arabicErrors,payload.error)?arabicErrors[payload.error]:arabicStatus[res.status]||'حاول مرة أخرى بعد قليل.'):(payload.error||'Try again in a moment.'));}
     return payload;
   }
   async function getSession() {
     const s = await api('session');
+    if(st.seller?.slug!==s.seller?.slug){st.contactRows=[];st.sellerRows=[];st.orderContacts=[];}
     st.seller=s.seller || null; st.demoSeller=Boolean(s.seller?.demo||s.demo); st.favorites=Array.isArray(s.favorites)?s.favorites:[];
   }
   async function getMarket() {
@@ -81,7 +82,12 @@
       case 'impact': st.impact=await api('impact'); st.aiPublic=await api('ai/economic-insights').catch(()=>null); break;
       case 'ai': if(st.seller){const a=await api('crm').catch(()=>null);st.contactRows=a?.contacts||[];} break;
       case 'crm': if(st.seller) {
-        const data=await api('crm'); st.contactRows=data.contacts || []; st.sellerRows=data.requests || []; st.orderContacts=data.orderContacts || []; st.aiSeller=await api('ai/seller-insights').catch(()=>null);
+        const slug=st.seller.slug,data=await api('crm');
+        if(st.seller?.slug!==slug||data.sellerSlug&&data.sellerSlug!==slug)break;
+        st.contactRows=data.contacts||[];
+        st.sellerRows=data.requests||[];
+        st.orderContacts=data.sellerSlug===slug?data.orderContacts||[]:[];
+        st.aiSeller=await api('ai/seller-insights').catch(()=>null);
       } break;
     }
   }
@@ -472,7 +478,7 @@
         await api('favorites','POST',{slug:d.favorite,enabled:enable}); await getSession();render();
         flash(enable?tr('Seller saved to your passport.','حُفظ البائع في جواز أثر.'):tr('Seller removed from your passport.','أُزيل البائع من جواز أثر.'));
       } else if(d.logout){
-        await api('sellers/logout','POST',{}); st.contactRows=[];st.sellerRows=[];st.crmDraft=null;await getSession();render();flash(tr('Signed out.','تم تسجيل الخروج.'));
+        await api('sellers/logout','POST',{}); st.contactRows=[];st.sellerRows=[];st.orderContacts=[];st.crmDraft=null;await getSession();render();flash(tr('Signed out.','تم تسجيل الخروج.'));
       } else if(d.withdraw){
         if(!confirm(tr('Withdraw this demo request and its consent?','هل تسحب هذا الطلب التجريبي والموافقة المرتبطة به؟')))return;
         await api('requests/'+encodeURIComponent(d.withdraw),'PATCH',{revoke:true});await viewData();render();flash(tr('Request consent withdrawn.','سُحبت الموافقة على الطلب.'));

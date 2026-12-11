@@ -232,7 +232,7 @@ async function api(req, env, url) {
    all(db,`SELECT ${requestCols} FROM requests WHERE slug=? ORDER BY created DESC LIMIT 200`,s.slug),
    all(db,`SELECT ${requestColsScoped},c.customer_name,c.customer_phone,c.customer_address,c.consented_at,c.consent_version FROM order_contact_details c JOIN requests r ON r.id=c.request_id WHERE r.slug=? AND r.status!='withdrawn' ORDER BY r.created DESC LIMIT 200`,s.slug)]);
   const scopedDetails=new Map(orderContacts.map(d=>[d.id,orderDetailsView(d)]));
-  return ok({contacts:contacts.map(c=>({...c,consent:!c.revoked_at,revoked:Boolean(c.revoked_at),consentedAt:c.consented_at,revokedAt:c.revoked_at})),
+  return ok({sellerSlug:s.slug,contacts:contacts.map(c=>({...c,consent:!c.revoked_at,revoked:Boolean(c.revoked_at),consentedAt:c.consented_at,revokedAt:c.revoked_at})),
    orderContacts:orderContacts.map(d=>({id:d.id,contact:orderDetailsView(d),consentedAt:d.consented_at,consentVersion:d.consent_version})),
    requests:requests.map(r=>scopedDetails.has(r.id)?{...r,contact:scopedDetails.get(r.id)}:r)});
  }

@@ -87,7 +87,7 @@ test('real HTTP process restart retains seller/shopper cookies, consent, favorit
  const favorite=await call(p.port,'/api/favorites',{method:'POST',payload:{slug,enabled:true}});
  const vc=cookieOf(favorite);
  const order=await call(p.port,'/api/requests',{method:'POST',expected:201,cookie:vc,payload:{
-  slug,product:pid,kind:'order',quantity:2,city:'Liwa',consent:true}});
+  slug,product:pid,kind:'order',quantity:2,city:'Liwa',consent:true,shareOrderDetails:true,customerName:'Demo Buyer 1'}});
  const orderId=order.data.request.id;
  const demo=await call(p.port,'/api/sellers/demo',{method:'POST',expected:201,payload:{}});
  const dc=cookieOf(demo);assert.equal(demo.data.seller.demo,true);
@@ -103,7 +103,10 @@ test('real HTTP process restart retains seller/shopper cookies, consent, favorit
  assert.equal((await call(p2.port,'/api/session',{cookie:sc})).data.seller.slug,slug);
  assert.deepEqual((await call(p2.port,'/api/session',{cookie:vc})).data.favorites,[slug]);
  assert.equal((await call(p2.port,'/api/requests',{cookie:vc})).data.requests[0].id,orderId);
- assert.equal((await call(p2.port,'/api/crm',{cookie:sc})).data.requests[0].product,pid);
+ const crmAfter=(await call(p2.port,'/api/crm',{cookie:sc})).data;
+ assert.equal(crmAfter.requests[0].product,pid);
+ assert.equal(crmAfter.requests[0].contact.name,'Demo Buyer 1');
+ assert.equal(crmAfter.orderContacts[0].id,orderId);
  assert.equal((await call(p2.port,'/api/session',{cookie:dc})).data.seller.demo,true);
  assert.equal((await call(p2.port,'/api/crm',{cookie:dc})).data.contacts.length,1);
  assert.equal((await call(p2.port,'/api/impact')).data.orderCount,1);
