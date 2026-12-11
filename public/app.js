@@ -1,7 +1,7 @@
 (() => {
   'use strict';
   const root = document.querySelector('#main'), nav = document.querySelector('#nav');
-  const sellerEntry=document.querySelector('#seller-entry'),refreshButton=document.querySelector('#athar-refresh');
+  const sellerEntry=document.querySelector('#seller-entry'),refreshButton=document.querySelector('#athar-refresh'),backButton=document.querySelector('#athar-back');
   const langBtn = document.querySelector('#lang'), toast = document.querySelector('#notice');
   const qs = new URLSearchParams(location.search);
   let aiUnmount;
@@ -317,6 +317,23 @@
     }catch{if(target.isConnected)target.textContent=tr('AI tools could not load. The marketplace remains available.','تعذّر تحميل أدوات الذكاء. يظل السوق متاحًا.');}
   }
   const views={market:marketView,passport,box:()=>requestsPage('box'),demand:()=>requestsPage('demand'),crm,marketing,impact,ai:aiView};
+  const backStack=[];
+  let backPending=false;
+  function hasAppReferrer(){
+    if(!document.referrer||typeof history.length!=='number'||history.length<=1)return false;
+    try{
+      const ref=new URL(document.referrer);
+      return ref.origin===location.origin&&['/','/index.html'].includes(ref.pathname);
+    }catch{return false;}
+  }
+  function rememberView(){
+    backStack.push({view:st.view,selection:st.selection,selectedProduct:st.selectedProduct,
+      query:st.query,category:st.category,scroll:window.scrollY||0});
+    if(backStack.length>20)backStack.shift();
+  }
+  function canGoBack(){
+    return Boolean(backStack.length||st.openedRequest||st.selection||st.view!=='market'||hasAppReferrer());
+  }
   function render() {
     aiUnmount?.();aiUnmount=undefined;
     document.documentElement.lang=st.lang;
@@ -326,6 +343,10 @@
     nav.setAttribute('aria-label',tr('Primary navigation','التنقل الرئيسي'));
     if(sellerEntry)sellerEntry.textContent=tr('Seller management','إدارة البائعين');
     if(refreshButton)refreshButton.textContent=tr('Refresh','تحديث');
+    if(backButton){
+      backButton.textContent=tr('Back','رجوع');
+      backButton.disabled=backPending||!canGoBack();
+    }
     document.querySelector('#footer-note').textContent=tr('Demo data only • Al Dhafra, UAE','بيانات تجريبية فقط • الظفرة، الإمارات');
     nav.innerHTML=Object.entries(names).map(([k,n])=>`<button type="button" data-view="${k}"${st.view===k?' aria-current="page"':''}>${html(title(n))}</button>`).join('');
     if(st.fatal) {
@@ -340,8 +361,9 @@
       if(st.selection) requestAnimationFrame(()=>((st.selectedProduct&&document.getElementById?.('product-'+st.selectedProduct))||document.querySelector('#market-stores'))?.scrollIntoView({block:'start',behavior:'instant'}));
     } catch(error) { st.fatal=true; render(); flash(error.message,true); }
   }
-  async function openPage(v){
+  async function openPage(v,{remember=true}={}){
     if (!views[v])return;
+    if(remember&&v!==st.view)rememberView();
     st.view=v; st.detailError=''; st.openedRequest=null; if(v!=='box')st.boxDraft=null;if(v!=='demand')st.demandDraft=null; render();
     if(v==='market'&&st.selection)history.replaceState({},'', '/?seller='+encodeURIComponent(st.selection)+(st.selectedProduct?'&product='+encodeURIComponent(st.selectedProduct):''));
     else if(v!=='market')history.replaceState({},'', '/?view='+encodeURIComponent(v));
@@ -467,16 +489,40 @@
   });
   const editedForms=new WeakSet();
   const markEdited=event=>{const form=event.target.closest?.('form');if(form)editedForms.add(form);};
-  if(refreshButton){
+  const savingForm=()=>Boolean(root.querySelector('button[aria-busy="true"]'));
+  const hasEdits=()=>[...root.querySelectorAll('form')].some(form=>editedForms.has(form));
+  if(refreshButton||backButton||sellerEntry){
     root.addEventListener('input',markEdited);
     root.addEventListener('change',markEdited);
+  }
+  if(refreshButton){
     refreshButton.addEventListener('click',()=>{
-      if(root.querySelector('button[aria-busy="true"]'))return;
-      if([...root.querySelectorAll('form')].some(form=>editedForms.has(form))&&
+      if(savingForm())return;
+      if(hasEdits()&&
         !window.confirm(tr('Refresh and discard unsaved changes?','تحديث الصفحة والتخلي عن التغييرات غير المحفوظة؟')))return;
       window.location.reload();
     });
   }
+  if(backButton)backButton.addEventListener('click',async()=>{
+    if(backPending||savingForm()||!canGoBack())return;
+    if(hasEdits()&&!window.confirm(tr('Go back and discard unsaved changes?','الرجوع والتخلي عن التغييرات غير المحفوظة؟')))return;
+    if(st.openedRequest){st.openedRequest=null;render();return;}
+    const prev=backStack.pop();
+    if(!prev&&hasAppReferrer()){history.back();return;}
+    backPending=true;
+    backButton.disabled=true;
+    try{
+      Object.assign(st,prev?{selection:prev.selection,selectedProduct:prev.selectedProduct,query:prev.query,category:prev.category}:
+       {selection:null,selectedProduct:null,query:'',category:'all'});
+      await openPage(prev?.view||'market',{remember:false});
+      if(prev)window.scrollTo(0,prev.scroll);
+    }finally{backPending=false;backButton.disabled=!canGoBack();}
+  });
+  if(sellerEntry)sellerEntry.addEventListener('click',e=>{
+    if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button>0)return;
+    e.preventDefault();
+    if(!savingForm()&&(!hasEdits()||window.confirm(tr('Leave this page and discard unsaved changes?','مغادرة الصفحة والتخلي عن التغييرات غير المحفوظة؟'))))void openPage('crm');
+  });
   nav.addEventListener('click',e=>{const b=e.target.closest('[data-view]');if(b)void openPage(b.dataset.view);});
   langBtn.addEventListener('click',()=>{
     st.lang=tr('ar','en');
