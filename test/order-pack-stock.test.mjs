@@ -20,6 +20,9 @@ test('buyer selects their package size and quantities; stock is not deducted by 
  const zero=(await add('Dates One','dates','1kg',0)).result.product;
  const grain=(await add('Dry Grain','other','1kg',12)).result.product;
  const water=(await add('Liquid Product','other','1l',8)).result.product;
+ const piece=(await add('Dates piece','dates','piece',20)).result.product;
+ const box=(await add('Coffee box','coffee','box',5)).result.product;
+ assert.deepEqual([piece.packSize,piece.stockPacks,box.packSize,box.stockPacks],['piece',20,'box',5]);
  assert.equal(grain.packSize,'1kg');assert.equal(water.packSize,'1l');assert.equal(zero.availability,'unavailable');
  await add('Inexact stock','other','1l',1.5,400);
  const request=(slug,product,quantity,packSize,status)=>call(db,'/api/requests',{status,data:{slug,product,kind:'order',city:'Liwa',quantity,packSize,consent:true}});
@@ -27,6 +30,8 @@ test('buyer selects their package size and quantities; stock is not deducted by 
  assert.equal((await request('dune-honey','honey',1,'1l',201)).result.request.pack_size,'1l');
  assert.equal((await request('liwa-coffee','coffee',2,'1kg',201)).result.request.pack_size,'1kg');
  await request('oasis-dates','dates',1,'1l',400);
+ assert.equal((await request(slug,piece.id,2,'piece',201)).result.request.pack_size,'piece');
+ assert.equal((await request(slug,box.id,1,'box',201)).result.request.pack_size,'box');
  await request(slug,first.id,1,'1l',400);
  await request(slug,first.id,4,'500ml',409);
  await request(slug,zero.id,1,'1kg',409);

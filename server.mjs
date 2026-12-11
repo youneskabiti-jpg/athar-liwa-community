@@ -209,7 +209,7 @@ function productPhotoInputs(value){
  return value.map(cleanJPEG);
 }
 
-const packChoices={dates:['1kg'],coffee:['1kg'],honey:['500ml','1l'],other:['1kg','500ml','1l']};
+const packChoices={dates:['1kg','piece','box'],coffee:['1kg','piece','box'],honey:['500ml','1l','piece','box'],other:['1kg','500ml','1l','piece','box']};
 function packFor(category, value){
  if(value===undefined||value===null||value==='')return null;
  if(!packChoices[category].includes(value))fail(400,'Choose a valid package size for this product category.');

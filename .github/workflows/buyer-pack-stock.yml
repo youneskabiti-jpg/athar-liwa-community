@@ -1,7 +1,7 @@
 name: ATHAR buyer pack selectors and stock verification
 on:
   push:
-    branches: [athar-buyer-pack-and-stock-preview]
+    branches: [athar-buyer-pack-and-stock-preview, athar-piece-box-stock-preview]
 permissions:
   contents: read
 jobs:
