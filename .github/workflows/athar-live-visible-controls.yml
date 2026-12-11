@@ -15,16 +15,17 @@ jobs:
         run: |
           set -euo pipefail
           for n in {1..10}; do
-            if curl --max-time 12 --fail --silent --show-error "$HOST/?view=crm" -o /tmp/athar.html && grep -Fq 'id="athar-refresh"' /tmp/athar.html; then break; fi
+            if curl --max-time 12 --fail --silent --show-error "$HOST/?view=crm" -o /tmp/athar.html && grep -Fq 'id="athar-back"' /tmp/athar.html; then break; fi
             sleep 7
           done
+          grep -Fq 'id="athar-refresh"' /tmp/athar.html
           grep -Fq 'id="seller-entry"' /tmp/athar.html
           grep -Fq 'href="/?view=crm"' /tmp/athar.html
-          grep -Fq 'id="athar-refresh"' /tmp/athar.html
-          curl --max-time 12 --fail --silent --show-error "$HOST/app.js?v=nav2" -o /tmp/athar.js
+          grep -Fq 'id="athar-back"' /tmp/athar.html
+          curl --max-time 12 --fail --silent --show-error "$HOST/app.js?v=navback1" -o /tmp/athar.js
           grep -Fq "Seller management" /tmp/athar.js
           curl --max-time 12 --fail --silent --show-error "$HOST/api/health" -o /tmp/health.json
           grep -Fq '"ok":true' /tmp/health.json
           curl --max-time 12 --fail --silent --show-error "$HOST/qr?slug=oasis-dates" -o /tmp/qr.svg
           grep -Fq '<svg' /tmp/qr.svg
-          printf '%s\n' 'Public HTTPS, refresh, seller entry, backend health and seller QR all returned expected responses.'
+          printf '%s\n' 'Public HTTPS, Back, Refresh, seller entry, backend health and seller QR all returned expected responses.'
