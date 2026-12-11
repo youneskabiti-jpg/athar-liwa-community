@@ -95,7 +95,7 @@ test('real HTTP process restart retains seller/shopper cookies, consent, favorit
 
  const db=new DatabaseSync(join(dir,file),{readOnly:true});
  const before=db.prepare('SELECT * FROM athar_railway_migrations ORDER BY name').all();
- assert.deepEqual(before.map(row=>row.name),["0000_athar.sql","0001_market_metadata.sql","0002_private_crm_demo.sql"]);
+ assert.deepEqual(before.map(row=>row.name),["0000_athar.sql","0001_market_metadata.sql","0002_private_crm_demo.sql","0005_order_contact_details.sql"]);
  assert.ok(before.every(x=>/^[a-f0-9]{64}$/.test(x.sha256)));
  assert.equal(db.prepare('SELECT consent_version FROM requests WHERE id=?').get(orderId).consent_version,'athar-demo-v1');
  db.close();

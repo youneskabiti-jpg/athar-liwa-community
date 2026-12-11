@@ -170,6 +170,23 @@ function productChoice(value, choices, fallback, label) {
 }
 const productCols='id,slug,name,arabic,price_cents,description,description_ar,category,availability';
 const requestCols = 'id,kind,slug,product,city,quantity,status,created';
+const requestColsScoped=requestCols.split(',').map(key=>'r.'+key).join(',');
+const ORDER_DETAILS_CONSENT='athar-demo-order-details-v1';
+function demoOrderDetails(data){
+ const o={};
+ for(const key of ['customerName','customerPhone','customerAddress']){
+  if(data[key]!==undefined&&typeof data[key]!=='string')fail(400,'Use fictional demo contact details only.');
+  o[key]=data[key]?.trim()||'';
+ }
+ if(!Object.values(o).some(Boolean))return null;
+ if(data.kind!=='order'||data.shareOrderDetails!==true)fail(400,'Separate consent to share order details with this seller is required.');
+ if((o.customerName&&!/^(?:Demo Buyer|عميل تجريبي) [0-9٠-٩]{1,3}$/.test(o.customerName))||
+    (o.customerAddress&&!/^(?:Demo Address|عنوان تجريبي) [0-9٠-٩]{1,3}$/.test(o.customerAddress))||
+    (o.customerPhone&&o.customerPhone!=='0000000000'))
+   fail(400,'Only clearly fictional contact details are accepted in this demo.');
+ return o;
+}
+const orderDetailsView=d=>({name:d.customer_name||'',phone:d.customer_phone||'',address:d.customer_address||''});
 const slugFor = n => (n.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,35)||'seller')+'-'+id().slice(0,8);
 const isId = v => typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v);
 async function publicMarket(db){
@@ -210,10 +227,14 @@ async function api(req, env, url) {
  }
  if(mode==='GET'&&path==='/api/crm'){
   const s=await seller(db,req,true);
-  const [contacts,requests]=await Promise.all([
+  const [contacts,requests,orderContacts]=await Promise.all([
    all(db,'SELECT id,name,note,followup,created,consented_at,revoked_at,consent_version FROM crm WHERE slug=? ORDER BY created DESC LIMIT 200',s.slug),
-   all(db,`SELECT ${requestCols} FROM requests WHERE slug=? ORDER BY created DESC LIMIT 200`,s.slug)]);
-  return ok({contacts:contacts.map(c=>({...c,consent:!c.revoked_at,revoked:Boolean(c.revoked_at),consentedAt:c.consented_at,revokedAt:c.revoked_at})),requests});
+   all(db,`SELECT ${requestCols} FROM requests WHERE slug=? ORDER BY created DESC LIMIT 200`,s.slug),
+   all(db,`SELECT ${requestColsScoped},c.customer_name,c.customer_phone,c.customer_address,c.consented_at,c.consent_version FROM order_contact_details c JOIN requests r ON r.id=c.request_id WHERE r.slug=? AND r.status!='withdrawn' ORDER BY r.created DESC LIMIT 200`,s.slug)]);
+  const scopedDetails=new Map(orderContacts.map(d=>[d.id,orderDetailsView(d)]));
+  return ok({contacts:contacts.map(c=>({...c,consent:!c.revoked_at,revoked:Boolean(c.revoked_at),consentedAt:c.consented_at,revokedAt:c.revoked_at})),
+   orderContacts:orderContacts.map(d=>({id:d.id,contact:orderDetailsView(d),consentedAt:d.consented_at,consentVersion:d.consent_version})),
+   requests:requests.map(r=>scopedDetails.has(r.id)?{...r,contact:scopedDetails.get(r.id)}:r)});
  }
  if(mode==='GET'&&path==='/api/impact'){
   const [sellerCount,productCount,favoritesCount,byKind,byCity]=await Promise.all([
@@ -325,13 +346,18 @@ async function api(req, env, url) {
   await limit(req,db,'request',30);
   if(!kindSet.has(data.kind))fail(400,'Unknown request type.');
   if(data.consent!==true)fail(400,'Explicit demo consent is required.');
+  const contact=demoOrderDetails(data);
   const slug=required(data.slug,90,'seller'),product=required(data.product,90,'product'),location=city(data.city),qty=Number(data.quantity);
   if(!['string','number'].includes(typeof data.quantity)||!Number.isInteger(qty)||qty<1||qty>100)fail(400,'Choose a quantity from 1 to 100.');
   const listing=await first(db,'SELECT p.id,p.availability FROM products p JOIN sellers s ON s.slug=p.slug WHERE p.slug=? AND p.id=? AND s.demo_private=0',slug,product);
   if(!listing) fail(404,'Product not found for this seller.');
   if(listing.availability==='unavailable') fail(409,'This product is currently unavailable.');
   const visitor=await shopper(db,req,cookies,true), requestId=id();
-  await run(db,'INSERT INTO requests(id,visitor,slug,product,kind,city,quantity,consent_version) VALUES(?,?,?,?,?,?,?,?)',requestId,visitor,slug,product,data.kind,location,qty,CONSENT);
+  const insert=stmt(db,'INSERT INTO requests(id,visitor,slug,product,kind,city,quantity,consent_version) VALUES(?,?,?,?,?,?,?,?)',[requestId,visitor,slug,product,data.kind,location,qty,CONSENT]);
+  if(contact){
+   await db.batch([insert,stmt(db,'INSERT INTO order_contact_details(request_id,customer_name,customer_phone,customer_address,consent_version) VALUES(?,?,?,?,?)',
+    [requestId,contact.customerName,contact.customerPhone,contact.customerAddress,ORDER_DETAILS_CONSENT])]);
+  }else await insert.run();
   const request=await first(db,`SELECT ${requestCols} FROM requests WHERE id=?`,requestId);
   return ok({id:requestId,request},201);
  }
@@ -355,7 +381,11 @@ async function api(req, env, url) {
   if(!isId(contactId)) fail(404,'Contact not found.');
   if(data.revoke===true){
    const r=await run(db,"UPDATE crm SET name='[withdrawn]',note='',followup='',consent_version=NULL,revoked_at=? WHERE slug=? AND id=? AND revoked_at IS NULL",stamp(),s.slug,contactId);
-   if(!r.meta.changes) fail(404,'Active contact not found.'); return ok({ok:true});
+   if(!r.meta.changes){
+    const deleted=await run(db,'DELETE FROM order_contact_details WHERE request_id IN (SELECT id FROM requests WHERE id=? AND slug=?)',contactId,s.slug);
+    if(!deleted.meta.changes)fail(404,'Active contact not found.');
+   }
+   return ok({ok:true});
   }
   if(!Object.hasOwn(data,'note')&&!Object.hasOwn(data,'followup')) fail(400,'Nothing to update.');
   const note=Object.hasOwn(data,'note')?optional(data.note,300,'note'):null, when=Object.hasOwn(data,'followup')?followup(data.followup):null;
