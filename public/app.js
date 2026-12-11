@@ -11,7 +11,7 @@
   };
   let storedLanguage;
   try { storedLanguage = localStorage.getItem('athar-language'); } catch {}
-  const st = {view:qs.get('view')==='ai'?'ai':'market',aiPublic:null,aiSeller:null,cities:['Liwa','Mezairaa','Madinat Zayed','Ghayathi','Ruwais','Mirfa','Sila','Abu Dhabi','Dubai','Al Ain','Sharjah','Other'],lang:storedLanguage === 'ar' ? 'ar' : 'en',market:[],seller:null,
+  const st = {view:['ai','crm'].includes(qs.get('view'))?qs.get('view'):'market',aiPublic:null,aiSeller:null,cities:['Liwa','Mezairaa','Madinat Zayed','Ghayathi','Ruwais','Mirfa','Sila','Abu Dhabi','Dubai','Al Ain','Sharjah','Other'],lang:storedLanguage === 'ar' ? 'ar' : 'en',market:[],seller:null,
               favorites:[],contactRows:[],sellerRows:[],ownProducts:[],productCostsUnavailable:false,productCostsOwner:null,requests:[],impact:{},selection:qs.get('seller'),
               selectedProduct:qs.get('product'),marketing:'',fatal:false,detailError:'',openedRequest:null,query:'',category:'all',boxDraft:null,demandDraft:null,crmDraft:null,marketingDemo:null,demoSeller:false};
   let toastTimer;
@@ -351,7 +351,7 @@
     if (!views[v])return;
     st.view=v; st.detailError=''; st.openedRequest=null; if(v!=='box')st.boxDraft=null;if(v!=='demand')st.demandDraft=null; render();
     if(v==='market'&&st.selection)history.replaceState({},'', '/?seller='+encodeURIComponent(st.selection)+(st.selectedProduct?'&product='+encodeURIComponent(st.selectedProduct):''));
-    else if(v==='ai')history.replaceState({},'', '/?view=ai');
+    else if(v==='ai'||v==='crm')history.replaceState({},'', '/?view='+v);
     else if(location.search)history.replaceState({},'', '/');
     try {await viewData();} catch(err) {st.detailError=err.message;}
     render(); root.focus({preventScroll:true}); window.scrollTo(0,0);
