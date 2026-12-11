@@ -81,9 +81,15 @@ test('real HTTP process restart retains seller/shopper cookies, consent, favorit
  const sc=cookieOf(seller), slug=seller.data.seller.slug;
  assert.match(seller.headers['set-cookie'][0],/HttpOnly; Secure; SameSite=Strict/);
  await call(p.port,'/api/products',{method:'POST',cookie:sc,src:'https://outside.example.test',payload:{name:'Not written',price:2},expected:403});
+ const cover=Buffer.from('/9j/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAARCAACAAIDAREAAhEAAxEA/8QAJgABAAAAAAAAAAAAAAAAAAAAABABAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACAAMAAD8AA//Z','base64');
+ const padding=Buffer.alloc(9000,65);
+ const photo=Buffer.concat([cover.subarray(0,2),Buffer.from([255,225,(padding.length+2)>>8,(padding.length+2)&255]),padding,cover.subarray(2)]);
+ assert.ok(photo.length>8192);
  const result=await call(p.port,'/api/products',{method:'POST',expected:201,cookie:sc,payload:{
-  name:'Synthetic Railway Product',arabic:'منتج تجريبي',price:29,category:'other',availability:'available'}});
+  name:'Synthetic Railway Product',arabic:'منتج تجريبي',price:29,category:'other',availability:'available',photos:[photo.toString('base64')]}});
  const pid=result.data.product.id;
+ const image=result.data.product.image;
+ assert.deepEqual(result.data.product.photos,[image]);
  const favorite=await call(p.port,'/api/favorites',{method:'POST',payload:{slug,enabled:true}});
  const vc=cookieOf(favorite);
  const order=await call(p.port,'/api/requests',{method:'POST',expected:201,cookie:vc,payload:{
@@ -98,8 +104,10 @@ test('real HTTP process restart retains seller/shopper cookies, consent, favorit
  assert.deepEqual(before.map(row=>row.name),["0000_athar.sql","0001_market_metadata.sql","0002_private_crm_demo.sql","0004_product_photos.sql"]);
  assert.ok(before.every(x=>/^[a-f0-9]{64}$/.test(x.sha256)));
  assert.equal(db.prepare('SELECT consent_version FROM requests WHERE id=?').get(orderId).consent_version,'athar-demo-v1');
+ assert.equal(db.prepare('SELECT jpeg FROM product_photos WHERE product_id=? AND slot=0').get(pid).jpeg,cover.toString('base64'));
  db.close();
  const p2=await boot(dir,t);
+ assert.equal((await call(p2.port,image)).headers['content-type'],'image/jpeg');
  assert.equal((await call(p2.port,'/api/session',{cookie:sc})).data.seller.slug,slug);
  assert.deepEqual((await call(p2.port,'/api/session',{cookie:vc})).data.favorites,[slug]);
  assert.equal((await call(p2.port,'/api/requests',{cookie:vc})).data.requests[0].id,orderId);
