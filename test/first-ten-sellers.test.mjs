@@ -26,9 +26,11 @@ test('ten fictional sellers can add products with private costs and cannot read 
  const market=(await call(db,'/api/market')).result;
  for(const [i,mine] of sellers.entries()){
   const other=sellers[(i+1)%10], opts={cookie:mine.cookie};
-  const own=(await call(db,'/api/seller-products?slug='+other.seller.slug,opts)).result.products;
+  await call(db,'/api/seller-products?slug='+other.seller.slug,{...opts,status:404});
+  const own=(await call(db,'/api/seller-products',opts)).result.products;
   assert.deepEqual(own.map(p=>[p.id,p.privateCost]),[[mine.product,mine.cost]]);
-  const crm=(await call(db,'/api/crm?slug='+other.seller.slug,opts)).result.contacts;
+  await call(db,'/api/crm?slug='+other.seller.slug,{...opts,status:404});
+  const crm=(await call(db,'/api/crm',opts)).result.contacts;
   assert.deepEqual(crm.map(t=>t.id),[mine.contact]);
   await call(db,'/api/crm/'+other.contact,{method:'PATCH',cookie:mine.cookie,status:404,data:{note:'This is an isolation assertion.'}});
   const publicProduct=market.sellers.find(s=>s.slug===mine.seller.slug).products[0];
