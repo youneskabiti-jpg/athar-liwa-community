@@ -155,20 +155,26 @@ const demoDetails = {
  honey:{category:'honey',availability:'limited',description:'A jar of honey for breakfast, warm drinks or a simple gift.',descriptionAr:'مرطبان عسل للفطور والمشروبات الدافئة أو كهدية بسيطة.'},
  coffee:{category:'coffee',availability:'available',description:'Arabic coffee with cardamom notes, made for the shared pot.',descriptionAr:'قهوة عربية بلمسة هيل، مناسبة للتقديم في الدلّة ومشاركتها.'}
 };
+const packChoices={dates:['1kg'],coffee:['1kg'],honey:['500ml','1l'],other:[]};
+function packFor(category, value){
+ if(value===undefined||value===null||value==='')return null;
+ if(!packChoices[category].includes(value))fail(400,'Choose a valid package size for this product category.');
+ return value;
+}
 function productView(p) {
  const seed=Object.hasOwn(demoDetails,p.id)?demoDetails[p.id]:null;
  const category=p.category==='other'&&seed?seed.category:(p.category||'other');
  return {id:p.id,name:p.name,arabic:p.arabic,price:p.price_cents/100,
   description:p.description??seed?.description??'Ask the seller for product details.',
   descriptionAr:p.description_ar??seed?.descriptionAr??'اسأل البائع عن تفاصيل المنتج.',
-  category,availability:p.availability??seed?.availability??null,image:images[category]??images.other};
+  category,availability:p.availability??seed?.availability??null,image:images[category]??images.other,...(p.pack_size?{packSize:p.pack_size}:{})};
 }
 function productChoice(value, choices, fallback, label) {
  if(value===undefined||value===null||value==='') return fallback;
  if(!choices.has(value))fail(400,`Invalid ${label}.`);
  return value;
 }
-const productCols='id,slug,name,arabic,price_cents,description,description_ar,category,availability';
+const productCols='id,slug,name,arabic,price_cents,description,description_ar,category,availability,pack_size';
 const requestCols = 'id,kind,slug,product,city,quantity,status,created';
 const slugFor = n => (n.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,35)||'seller')+'-'+id().slice(0,8);
 const isId = v => typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v);
@@ -308,8 +314,9 @@ async function api(req, env, url) {
   const descriptionAr=optional(data.descriptionAr,220,'Arabic description')||null;
   const category=productChoice(data.category,categories,'other','category');
   const availability=productChoice(data.availability,availabilityValues,null,'availability');
-  await run(db,'INSERT INTO products(id,slug,name,arabic,price_cents,description,description_ar,category,availability) VALUES(?,?,?,?,?,?,?,?,?)',product,s.slug,n,ar,p,description,descriptionAr,category,availability);
-  return ok({product:productView({id:product,name:n,arabic:ar,price_cents:p,description,description_ar:descriptionAr,category,availability})},201);
+  const pack_size=packFor(category,data.packSize);
+  await run(db,'INSERT INTO products(id,slug,name,arabic,price_cents,description,description_ar,category,availability,pack_size) VALUES(?,?,?,?,?,?,?,?,?,?)',product,s.slug,n,ar,p,description,descriptionAr,category,availability,pack_size);
+  return ok({product:productView({id:product,name:n,arabic:ar,price_cents:p,description,description_ar:descriptionAr,category,availability,pack_size})},201);
  }
  if(mode==='POST'&&path==='/api/favorites'){
   await limit(req,db,'favorite',80);
