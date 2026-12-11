@@ -300,6 +300,12 @@ async function api(req, env, url) {
   if(raw)await run(db,'DELETE FROM seller_sessions WHERE token_hash=?',await hash(raw));
   cookies.push(cookie(SELL,'',0)); return ok({ok:true});
  }
+ if(mode==='GET'&&path==='/api/seller-products'){
+  const s=await seller(db,req,true);
+  const rows=await all(db,'SELECT id,name,arabic,price_cents,private_cost_cents FROM products WHERE slug=? ORDER BY name,id LIMIT 40',s.slug);
+  return ok({products:rows.map(p=>({id:p.id,name:p.name,arabic:p.arabic,price:p.price_cents/100,
+   privateCost:p.private_cost_cents===null?null:p.private_cost_cents/100}))});
+ }
  if(mode==='POST'&&path==='/api/products'){
   const s=await seller(db,req,true);
   const n=required(data.name,100,'product name'),ar=optional(data.arabic,100,'Arabic product name')||n,p=price(data.price), product=id();
@@ -308,7 +314,13 @@ async function api(req, env, url) {
   const descriptionAr=optional(data.descriptionAr,220,'Arabic description')||null;
   const category=productChoice(data.category,categories,'other','category');
   const availability=productChoice(data.availability,availabilityValues,null,'availability');
+  const given=data.privateCost;
+  if(given===undefined||given===null||given===''){
   await run(db,'INSERT INTO products(id,slug,name,arabic,price_cents,description,description_ar,category,availability) VALUES(?,?,?,?,?,?,?,?,?)',product,s.slug,n,ar,p,description,descriptionAr,category,availability);
+  }else{
+   const cost=[0,'0','0.0','0.00'].includes(given)?0:price(given);
+   await run(db,'INSERT INTO products(id,slug,name,arabic,price_cents,description,description_ar,category,availability,private_cost_cents) VALUES(?,?,?,?,?,?,?,?,?,?)',product,s.slug,n,ar,p,description,descriptionAr,category,availability,cost);
+  }
   return ok({product:productView({id:product,name:n,arabic:ar,price_cents:p,description,description_ar:descriptionAr,category,availability})},201);
  }
  if(mode==='POST'&&path==='/api/favorites'){
