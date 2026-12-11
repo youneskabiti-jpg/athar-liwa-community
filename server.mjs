@@ -208,7 +208,15 @@ async function api(req, env, url) {
   const v=await shopper(db,req,cookies);
   return ok({requests:v?await all(db,`SELECT ${requestCols} FROM requests WHERE visitor=? ORDER BY created DESC LIMIT 200`,v):[]});
  }
+ if(mode==='GET'&&path==='/api/seller-products'){
+  if(url.search)fail(404,'Not found.');
+  const s=await seller(db,req,true);
+  const rows=await all(db,'SELECT id,name,arabic,price_cents,private_cost_cents FROM products WHERE slug=? ORDER BY name,id LIMIT 40',s.slug);
+  return ok({products:rows.map(p=>({id:p.id,name:p.name,arabic:p.arabic,price:p.price_cents/100,
+   privateCost:p.private_cost_cents===null?null:p.private_cost_cents/100}))});
+ }
  if(mode==='GET'&&path==='/api/crm'){
+  if(url.search)fail(404,'Not found.');
   const s=await seller(db,req,true);
   const [contacts,requests]=await Promise.all([
    all(db,'SELECT id,name,note,followup,created,consented_at,revoked_at,consent_version FROM crm WHERE slug=? ORDER BY created DESC LIMIT 200',s.slug),
@@ -299,12 +307,6 @@ async function api(req, env, url) {
   const raw=credential(req,SELL);
   if(raw)await run(db,'DELETE FROM seller_sessions WHERE token_hash=?',await hash(raw));
   cookies.push(cookie(SELL,'',0)); return ok({ok:true});
- }
- if(mode==='GET'&&path==='/api/seller-products'){
-  const s=await seller(db,req,true);
-  const rows=await all(db,'SELECT id,name,arabic,price_cents,private_cost_cents FROM products WHERE slug=? ORDER BY name,id LIMIT 40',s.slug);
-  return ok({products:rows.map(p=>({id:p.id,name:p.name,arabic:p.arabic,price:p.price_cents/100,
-   privateCost:p.private_cost_cents===null?null:p.private_cost_cents/100}))});
  }
  if(mode==='POST'&&path==='/api/products'){
   const s=await seller(db,req,true);
