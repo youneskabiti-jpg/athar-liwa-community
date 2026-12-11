@@ -66,12 +66,12 @@ export function config(env=process.env){
 }
 const ownHeaders=['origin','content-type','accept','cookie'];
 const acceptedMethods=new Set(['GET','HEAD','POST','PATCH','DELETE']);
-const readBody=async request=>{
- if(Number(request.headers['content-length'])>MAX_BODY)throw Object.assign(Error('Size limit'),{status:413});
+const readBody=async (request, maximum)=>{
+ if(Number(request.headers['content-length'])>maximum)throw Object.assign(Error('Size limit'),{status:413});
  const parts=[]; let size=0;
  for await(const chunk of request.iterator({destroyOnReturn:false})){
   size+=chunk.length;
-  if(size>MAX_BODY)throw Object.assign(Error('Size limit'),{status:413});
+  if(size>maximum)throw Object.assign(Error('Size limit'),{status:413});
   parts.push(chunk);
  }
  return Buffer.concat(parts,size);
@@ -106,7 +106,7 @@ async function handle(req,res,settings,db,selfPort){
   for(const key of ownHeaders)if(typeof req.headers[key]==='string')headers.set(key,req.headers[key]);
   // Do not consume unverified client-supplied proxy/CDN identity headers.
   headers.set('cf-connecting-ip',req.socket.remoteAddress??'railway-proxy');
-  const body=['GET','HEAD'].includes(method)?undefined:await readBody(req);
+  const body=['GET','HEAD'].includes(method)?undefined:await readBody(req,method==='POST'&&url.pathname==='/api/products'?560*1024:MAX_BODY);
   const result=await app.fetch(new Request(url,{method,headers,body}),{DB:db});
   const out=new Headers(result.headers);
   const cookies=out.getSetCookie();out.delete('set-cookie');

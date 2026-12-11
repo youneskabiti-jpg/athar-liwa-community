@@ -55,6 +55,11 @@ test('additive migration carries existing seller and shopper sessions, IDs, pric
  assert.deepEqual(capture(),original);
  assert.equal(db.prepare('PRAGMA foreign_key_check').all().length,0);
  await db.exec(await readFile(new URL('../drizzle/0002_private_crm_demo.sql',import.meta.url),'utf8'));
+ db.exec(await readFile(new URL('../drizzle/0003_package_sizes.sql',import.meta.url),'utf8'));
+ db.exec(await readFile(new URL('../drizzle/0004_product_photos.sql',import.meta.url),'utf8'));
+ db.exec(await readFile(new URL('../drizzle/0005_order_contact_details.sql',import.meta.url),'utf8'));
+ db.exec(await readFile(new URL('../drizzle/0006_order_sizes_and_stock.sql',import.meta.url),'utf8'));
+ db.exec(await readFile(new URL('../drizzle/0007_assorted_boxes.sql',import.meta.url),'utf8'));
  assert.equal(db.prepare("SELECT demo_private FROM sellers WHERE slug=?").get('existing-demo-shop').demo_private,0);
  const shim=binding(db);
  const publicMarket=(await call(shim,'/api/market')).json;
