@@ -107,3 +107,7 @@ form{display:grid;gap:11px}label{font-weight:730;font-size:.88rem;display:grid;g
  .sample-strip{display:grid;justify-content:start}
  .sample-strip .btn{justify-self:start}
 }
+
+/* Direct seller entry and refresh stay visible without horizontal scrolling. */
+.mast-tools{grid-area:lang;display:flex;gap:6px;align-items:center}.mast-action{font:inherit;min-height:44px;border:1px solid #d7ded1;background:#fffdf7;color:var(--ink);border-radius:10px;display:inline-flex;justify-content:center;align-items:center;padding:6px 9px;text-align:center;text-decoration:none}.mast-action.seller-entry{background:#15372d;color:#fff;border-color:#15372d}.mast-tools .language{min-height:44px}
+@media(max-width:800px){.mast{grid-template-columns:minmax(0,1fr);grid-template-areas:"logo" "lang" "nav";gap:7px;padding-block:10px}.mast-tools{flex-wrap:wrap}.mast-action.seller-entry{flex:1}.mast-tools button{flex:none}}

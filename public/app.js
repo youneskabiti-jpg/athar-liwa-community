@@ -1,17 +1,18 @@
 (() => {
   'use strict';
   const root = document.querySelector('#main'), nav = document.querySelector('#nav');
+  const sellerEntry=document.querySelector('#seller-entry'),refreshButton=document.querySelector('#athar-refresh');
   const langBtn = document.querySelector('#lang'), toast = document.querySelector('#notice');
   const qs = new URLSearchParams(location.search);
   let aiUnmount;
   const names = {
     market:['Market','السوق'], passport:['Passport','جواز أثر'], box:['Box','صندوق أثر'],
-    demand:['Demand','طلبات المدن'], crm:['Seller CRM','علاقات العملاء'], marketing:['Marketing templates','قوالب التسويق'], ai:['ATHAR AI','ذكاء أثر'],
+    demand:['Demand','طلبات المدن'], crm:['Seller CRM','إدارة البائعين'], marketing:['Marketing templates','قوالب التسويق'], ai:['ATHAR AI','ذكاء أثر'],
     impact:['Impact','الأثر']
   };
   let storedLanguage;
   try { storedLanguage = localStorage.getItem('athar-language'); } catch {}
-  const st = {view:qs.get('view')==='ai'?'ai':'market',aiPublic:null,aiSeller:null,cities:['Liwa','Mezairaa','Madinat Zayed','Ghayathi','Ruwais','Mirfa','Sila','Abu Dhabi','Dubai','Al Ain','Sharjah','Other'],lang:storedLanguage === 'ar' ? 'ar' : 'en',market:[],seller:null,
+  const st = {view:['ai','crm','passport','box','demand','marketing','impact'].includes(qs.get('view'))?qs.get('view'):'market',aiPublic:null,aiSeller:null,cities:['Liwa','Mezairaa','Madinat Zayed','Ghayathi','Ruwais','Mirfa','Sila','Abu Dhabi','Dubai','Al Ain','Sharjah','Other'],lang:storedLanguage === 'ar' ? 'ar' : 'en',market:[],seller:null,
               favorites:[],contactRows:[],sellerRows:[],requests:[],impact:{},selection:qs.get('seller'),
               selectedProduct:qs.get('product'),marketing:'',fatal:false,detailError:'',openedRequest:null,query:'',category:'all',boxDraft:null,demandDraft:null,crmDraft:null,marketingDemo:null,demoSeller:false};
   let toastTimer;
@@ -323,6 +324,8 @@
     langBtn.textContent=tr('العربية','English');
     langBtn.setAttribute('aria-label',tr('Switch to Arabic','اعرض بالإنجليزية'));
     nav.setAttribute('aria-label',tr('Primary navigation','التنقل الرئيسي'));
+    if(sellerEntry)sellerEntry.textContent=tr('Seller management','إدارة البائعين');
+    if(refreshButton)refreshButton.textContent=tr('Refresh','تحديث');
     document.querySelector('#footer-note').textContent=tr('Demo data only • Al Dhafra, UAE','بيانات تجريبية فقط • الظفرة، الإمارات');
     nav.innerHTML=Object.entries(names).map(([k,n])=>`<button type="button" data-view="${k}"${st.view===k?' aria-current="page"':''}>${html(title(n))}</button>`).join('');
     if(st.fatal) {
@@ -333,7 +336,7 @@
   }
   async function boot(){
     try {
-      await getSession(); await getMarket(); if(st.view==='ai')await viewData(); st.fatal=false; render();
+      await getSession(); await getMarket(); if(st.view!=='market')await viewData(); st.fatal=false; render();
       if(st.selection) requestAnimationFrame(()=>((st.selectedProduct&&document.getElementById?.('product-'+st.selectedProduct))||document.querySelector('#market-stores'))?.scrollIntoView({block:'start',behavior:'instant'}));
     } catch(error) { st.fatal=true; render(); flash(error.message,true); }
   }
@@ -341,7 +344,7 @@
     if (!views[v])return;
     st.view=v; st.detailError=''; st.openedRequest=null; if(v!=='box')st.boxDraft=null;if(v!=='demand')st.demandDraft=null; render();
     if(v==='market'&&st.selection)history.replaceState({},'', '/?seller='+encodeURIComponent(st.selection)+(st.selectedProduct?'&product='+encodeURIComponent(st.selectedProduct):''));
-    else if(v==='ai')history.replaceState({},'', '/?view=ai');
+    else if(v!=='market')history.replaceState({},'', '/?view='+encodeURIComponent(v));
     else if(location.search)history.replaceState({},'', '/');
     try {await viewData();} catch(err) {st.detailError=err.message;}
     render(); root.focus({preventScroll:true}); window.scrollTo(0,0);
@@ -462,6 +465,18 @@
     } catch(err){flash(err.message,true);}
     finally{setBusy(button,false);}
   });
+  const editedForms=new WeakSet();
+  const markEdited=event=>{const form=event.target.closest?.('form');if(form)editedForms.add(form);};
+  if(refreshButton){
+    root.addEventListener('input',markEdited);
+    root.addEventListener('change',markEdited);
+    refreshButton.addEventListener('click',()=>{
+      if(root.querySelector('button[aria-busy="true"]'))return;
+      if([...root.querySelectorAll('form')].some(form=>editedForms.has(form))&&
+        !window.confirm(tr('Refresh and discard unsaved changes?','تحديث الصفحة والتخلي عن التغييرات غير المحفوظة؟')))return;
+      window.location.reload();
+    });
+  }
   nav.addEventListener('click',e=>{const b=e.target.closest('[data-view]');if(b)void openPage(b.dataset.view);});
   langBtn.addEventListener('click',()=>{
     st.lang=tr('ar','en');
