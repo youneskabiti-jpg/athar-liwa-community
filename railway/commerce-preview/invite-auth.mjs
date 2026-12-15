@@ -59,7 +59,7 @@ export function bootstrapOwnerInvite(db,handle,{now=clockDefault}={}){
  return atomic(db,()=>{
   const at=clock(now);
   if(db.prepare("SELECT 1 FROM commerce_accounts WHERE role='owner' LIMIT 1").get()
-   ||db.prepare("SELECT 1 FROM commerce_auth_invites WHERE role='owner' AND expires_at>? AND redeemed_at IS NULL LIMIT 1").get(at))
+   ||db.prepare("SELECT 1 FROM commerce_auth_invites WHERE role='owner' AND expires_at>? AND redeemed_at IS NULL AND revoked_at IS NULL LIMIT 1").get(at))
    fail('OWNER_BOOTSTRAP_UNAVAILABLE');
   if(db.prepare('SELECT 1 FROM commerce_auth_credentials WHERE handle=?').get(handle))fail('INVITE_UNAVAILABLE');
   return newInvite(db,{role:'owner',sellerId:null,handle,creator:null,at,ttl:BOOTSTRAP_TTL});
@@ -71,13 +71,13 @@ export function createInviteAuth(db,{now=clockDefault}={}){
  const usableInvite=db.prepare(`SELECT i.* FROM commerce_auth_invites i
    LEFT JOIN commerce_sellers s ON s.id=i.seller_id
    LEFT JOIN commerce_accounts creator ON creator.id=i.creator_account_id
-   WHERE i.token_hash=? AND i.expires_at>? AND i.redeemed_at IS NULL
+   WHERE i.token_hash=? AND i.expires_at>? AND i.redeemed_at IS NULL AND i.revoked_at IS NULL
    AND (i.role='owner' OR (i.role='seller' AND s.state='active' AND creator.role='owner' AND creator.state='active'))`);
  const credentials=db.prepare(`SELECT c.account_id,c.password_salt,c.password_hash FROM commerce_auth_credentials c
   JOIN commerce_accounts a ON a.id=c.account_id LEFT JOIN commerce_sellers s ON s.id=a.seller_id
   WHERE c.handle=? AND a.state='active' AND (a.role='owner' OR (a.role='seller' AND s.state='active'))`);
  const handleExists=db.prepare('SELECT 1 FROM commerce_auth_credentials WHERE handle=?');
- const pendingHandle=db.prepare('SELECT 1 FROM commerce_auth_invites WHERE handle=? AND expires_at>? AND redeemed_at IS NULL LIMIT 1');
+ const pendingHandle=db.prepare('SELECT 1 FROM commerce_auth_invites WHERE handle=? AND expires_at>? AND redeemed_at IS NULL AND revoked_at IS NULL LIMIT 1');
  const lease=(id,at)=>{
   const token=randomToken();
   db.prepare('INSERT INTO commerce_auth_sessions(token_hash,account_id,expires_at) VALUES(?,?,?)').run(hashToken(token),id,at+SESSION_TTL);
@@ -92,7 +92,7 @@ export function createInviteAuth(db,{now=clockDefault}={}){
     if(!db.prepare("SELECT 1 FROM commerce_sellers WHERE id=? AND state='active'").get(sellerId)
      ||handleExists.get(handle)||pendingHandle.get(handle,at)
      ||db.prepare("SELECT 1 FROM commerce_accounts WHERE seller_id=? AND role='seller' LIMIT 1").get(sellerId)
-     ||db.prepare("SELECT 1 FROM commerce_auth_invites WHERE seller_id=? AND expires_at>? AND redeemed_at IS NULL LIMIT 1").get(sellerId,at))
+     ||db.prepare("SELECT 1 FROM commerce_auth_invites WHERE seller_id=? AND expires_at>? AND redeemed_at IS NULL AND revoked_at IS NULL LIMIT 1").get(sellerId,at))
      fail('INVITE_UNAVAILABLE');
     return newInvite(db,{role:'seller',sellerId,handle,creator:owner.accountId,at,ttl:SELLER_INVITE_TTL});
    });
@@ -112,7 +112,7 @@ export function createInviteAuth(db,{now=clockDefault}={}){
     db.prepare("INSERT INTO commerce_accounts(id,role,seller_id,state) VALUES(?,?,?,'active')").run(accountId,i.role,i.seller_id);
     db.prepare('INSERT INTO commerce_auth_credentials(account_id,handle,password_salt,password_hash) VALUES(?,?,?,?)').run(accountId,i.handle,salt,verifier);
     const claimed=db.prepare(`UPDATE commerce_auth_invites SET redeemed_account_id=?,redeemed_at=?
-       WHERE token_hash=? AND redeemed_at IS NULL AND expires_at>?`).run(accountId,at,hash,at);
+       WHERE token_hash=? AND redeemed_at IS NULL AND revoked_at IS NULL AND expires_at>?`).run(accountId,at,hash,at);
     if(Number(claimed.changes)!==1)fail('INVITE_UNAVAILABLE');
     return lease(accountId,at);
    });

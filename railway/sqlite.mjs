@@ -27,7 +27,7 @@ function applyMigrations(db,folder){
   }catch(e){db.exec('ROLLBACK');throw e;}
  }
 }
-export function openDb(path,migrations){
+export function openDb(path,migrations,{nativeOnly=false}={}){
  try{if(!lstatSync(path).isFile())throw Error('SQLite database path must be a regular file.');}
  catch(e){if(e.code!=='ENOENT')throw e;}
  const db=new DatabaseSync(path);
@@ -35,6 +35,7 @@ export function openDb(path,migrations){
   db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;');
   applyMigrations(db,migrations);
  }catch(e){db.close();throw e;}
+ if(nativeOnly)return db;
  const runners=new WeakMap();
  const wrap=(sql,args=[])=>{
   const run=()=>{

@@ -29,6 +29,8 @@ await rm(from('dist'),{force:true,recursive:true});
 await mkdir(from('dist/server'),{recursive:true});await mkdir(from('dist/.openai'),{recursive:true});
 await cp(from('drizzle'),from('dist/drizzle'),{recursive:true});
 await cp(from('drizzle-preview'),from('dist/drizzle-preview'),{recursive:true});
+await cp(from('drizzle-preview'),from('dist/drizzle-commerce-review'),{recursive:true});
+for(const f of ['0001_orders.sql','0002_auth.sql'])await cp(from('railway/commerce-preview/'+f),from('dist/drizzle-commerce-review/'+f));
 const manifest=await readFile(from('.openai/hosting.json'),'utf8').catch(()=>null);
 if(manifest) await write('dist/.openai/hosting.json',manifest);
 await write('dist/server/index.js','/* QRCode (c) 2009 Kazuhiko Arase. See repository vendor/qrcode/NOTICE and APACHE-2.0.txt. */\nconst '+m[1]+'='+JSON.stringify(assets)+';\nconst __qrDefs={'+defs.join(',\n')+'};\nconst __qrLoaded=Object.create(null);function __qrReq(name){const k=name.replace(/^\\.\\//,"").replace(/\\.js$/,"");if(!__qrLoaded[k]){const m={exports:{}};__qrLoaded[k]=m;__qrDefs[k](m,m.exports,__qrReq);}return __qrLoaded[k].exports;}\n'+qr+'\n'+aiCode+'\n'+code);

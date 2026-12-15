@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import app from '../dist/server/index.js';
 import {openDb} from './sqlite.mjs';
+import {createCommerceReviewRouter} from './commerce-preview/review-http.mjs';
 
 const HEALTH='/api/health';
 const MAX_BODY=8192;
@@ -22,8 +23,8 @@ function previewSettings(env,origin){
  if(!previewGate.test(digest??'')||/^0{64}$/.test(digest))throw Error('Independent ATHAR_PREVIEW_ACCESS_SHA256 required.');
  return {origin,previewGateHash:Buffer.from(digest,'hex')};
 }
-function isolatedPreviewPath(dir){
- const target=join(dir,'athar-production-preview-v1');
+function isolatedPreviewPath(dir,commerceReview=false){
+ const target=join(dir,commerceReview?'athar-commerce-review-v1':'athar-production-preview-v1');
  try{mkdirSync(target,{mode:0o700});}catch(e){if(e.code!=='EEXIST')throw e;}
  const st=lstatSync(target);
  if(!st.isDirectory()||realpathSync(target)!==target||(st.mode&0o077)!==0)
@@ -86,13 +87,16 @@ export function config(env=process.env){
   if(!env.RAILWAY_PUBLIC_DOMAIN)throw Error('Railway preview public domain required.');
   const origin=canonical(env.ATHAR_PREVIEW_ORIGIN,env.RAILWAY_PUBLIC_DOMAIN);
   const n=port(env.PORT);if(n===0)throw Error('Railway PORT must be nonzero.');
-  return {...previewSettings(env,origin),mode:'preview',bind:'0.0.0.0',dir:volumes,port:n};
+  return {...previewSettings(env,origin),mode:'preview',bind:'0.0.0.0',dir:volumes,port:n,
+   commerceReview:env.ATHAR_PREVIEW_COMMERCE_REVIEW==='enabled',localCommerceFixture:false};
  }
  if(env.ATHAR_RUNTIME==='local-preview-test'){
   if(env.RAILWAY_SERVICE_ID||env.RAILWAY_ENVIRONMENT_ID||env.RAILWAY_VOLUME_MOUNT_PATH||env.ATHAR_VOLUME)
    throw Error('Local-test mode refuses Railway variables or the public volume.');
   const origin=canonical(env.ATHAR_TEST_PUBLIC_ORIGIN);
-  return {...previewSettings(env,origin),mode:'preview',bind:ipLoopback,dir:localDir(env.ATHAR_LOCAL_DATA_DIR),port:port(env.PORT??'0')};
+  const localCommerceFixture=env.ATHAR_LOCAL_TEST_COMMERCE_REVIEW==='enabled';
+  return {...previewSettings(env,origin),mode:'preview',bind:ipLoopback,dir:localDir(env.ATHAR_LOCAL_DATA_DIR),port:port(env.PORT??'0'),
+   commerceReview:localCommerceFixture,localCommerceFixture};
  }
  if(env.ATHAR_RUNTIME==='railway'){
   if(!env.RAILWAY_SERVICE_ID || !env.RAILWAY_ENVIRONMENT_ID || env.ATHAR_VOLUME!==volumes || env.RAILWAY_VOLUME_MOUNT_PATH!==volumes || !mountVerified(volumes))
@@ -125,7 +129,7 @@ function responseError(res,status,text){
  res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','connection':'close'});
  res.end(JSON.stringify({error:text}));
 }
-async function handle(req,res,settings,db,selfPort){
+async function handle(req,res,settings,db,selfPort,commerceReview){
  try{
   const method=req.method, target=req.url;
   if(!acceptedMethods.has(method))return responseError(res,405,'Method not allowed.');
@@ -138,11 +142,16 @@ async function handle(req,res,settings,db,selfPort){
   if(url.origin!==origin.origin)return responseError(res,400,'Invalid request.');
   if(settings.mode==='preview'){
    // The demo worker is never invoked, including on health and market routes.
+   if(commerceReview&&official&&url.pathname.startsWith('/api/commerce-review/')){
+    if(!previewAuthorized(req.headers.authorization,settings.previewGateHash))return responseError(res,404,'Route unavailable.');
+    return await commerceReview(req,res,{origin:origin.origin,path:url.pathname,readBody});
+   }
    const health=method==='GET'&&target===HEALTH;
    const status=method==='GET'&&target==='/api/preview/status'
      &&official&&previewAuthorized(req.headers.authorization,settings.previewGateHash);
    if(!health&&!status)return responseError(res,404,'Route unavailable.');
-   const schema=await db.prepare("SELECT mode FROM athar_preview_identity WHERE singleton=1").first();
+   const q=db.prepare("SELECT mode FROM athar_preview_identity WHERE singleton=1");
+   const schema=commerceReview?q.get():await q.first();
    if(schema?.mode!=='production-preview')return responseError(res,503,'Preview unavailable.');
    res.writeHead(200,{'content-type':'application/json; charset=utf-8','cache-control':'no-store',
     'x-content-type-options':'nosniff','strict-transport-security':'max-age=31536000'});
@@ -185,9 +194,13 @@ function main(){
  const settings=config();
  process.umask(0o077);
  const preview=settings.mode==='preview';
- const db=openDb(preview?isolatedPreviewPath(settings.dir):join(settings.dir,volumeFile),
-  fileURLToPath(new URL(preview?'../dist/drizzle-preview':'../dist/drizzle',import.meta.url)));
- const server=createServer({maxHeaderSize:16384,requestTimeout:10000,headersTimeout:6000},(req,res)=>void handle(req,res,settings,db,()=>server.address().port));
+ const review=preview&&settings.commerceReview===true;
+ const migrations=review?'../dist/drizzle-commerce-review':preview?'../dist/drizzle-preview':'../dist/drizzle';
+ const db=openDb(preview?isolatedPreviewPath(settings.dir,review):join(settings.dir,volumeFile),
+  fileURLToPath(new URL(migrations,import.meta.url)),{nativeOnly:review});
+ const commerceReview=review?createCommerceReviewRouter(db,{localFixture:settings.localCommerceFixture}):null;
+ const server=createServer({maxHeaderSize:16384,requestTimeout:10000,headersTimeout:6000},
+  (req,res)=>void handle(req,res,settings,db,()=>server.address().port,commerceReview));
  server.maxRequestsPerSocket=100;
  server.once('error',e=>{db.close();console.error('ATHAR Railway listener failed.');process.exitCode=1;});
  server.listen(settings.port,settings.bind,()=>console.log(`ATHAR Railway adapter ready on ${server.address().port}`));

@@ -15,6 +15,7 @@ CREATE TABLE commerce_auth_invites (
  expires_at INTEGER NOT NULL,
  redeemed_account_id TEXT UNIQUE REFERENCES commerce_accounts(id),
  redeemed_at INTEGER,
+ revoked_at INTEGER,
  CHECK ((role='owner' AND seller_id IS NULL AND creator_account_id IS NULL) OR
         (role='seller' AND seller_id IS NOT NULL AND creator_account_id IS NOT NULL)),
  CHECK ((redeemed_account_id IS NULL AND redeemed_at IS NULL) OR
@@ -36,6 +37,8 @@ WHEN OLD.state = 'active' AND NEW.state <> 'active'
 BEGIN
  UPDATE commerce_auth_sessions SET revoked_at = CAST(strftime('%s','now') AS INTEGER)
  WHERE account_id = NEW.id AND revoked_at IS NULL;
+ UPDATE commerce_auth_invites SET revoked_at = CAST(strftime('%s','now') AS INTEGER)
+ WHERE creator_account_id = NEW.id AND revoked_at IS NULL AND redeemed_at IS NULL;
 END;
 
 CREATE TRIGGER commerce_auth_revoke_seller_after_deactivation
@@ -45,6 +48,8 @@ BEGIN
  UPDATE commerce_auth_sessions SET revoked_at = CAST(strftime('%s','now') AS INTEGER)
  WHERE account_id IN (SELECT id FROM commerce_accounts WHERE seller_id=NEW.id AND role='seller')
  AND revoked_at IS NULL;
+ UPDATE commerce_auth_invites SET revoked_at = CAST(strftime('%s','now') AS INTEGER)
+ WHERE seller_id = NEW.id AND revoked_at IS NULL AND redeemed_at IS NULL;
 END;
 
 CREATE TRIGGER commerce_auth_prevent_principal_scope_mutation

@@ -88,3 +88,17 @@ test('competing claims on one invitation create only one account and session',as
  assert.equal(db.prepare('SELECT count(*) AS n FROM commerce_accounts').get().n,1);
  assert.equal(db.prepare('SELECT count(*) AS n FROM commerce_auth_sessions').get().n,1);
 });
+
+test('seller or issuing owner suspension permanently revokes unclaimed invites',async t=>{
+ const f=fixture(t),{auth,db}=f;
+ const o=await owner(f);
+ const a=auth.issueSellerInvite({ownerToken:o.session.token,sellerId:'a',handle:'fixture.a'});
+ const b=auth.issueSellerInvite({ownerToken:o.session.token,sellerId:'b',handle:'fixture.b'});
+ db.exec("UPDATE commerce_sellers SET state='suspended' WHERE id='a'; UPDATE commerce_sellers SET state='active' WHERE id='a';");
+ await assert.rejects(auth.redeem({inviteToken:a.token,password:pass}),{code:'INVITE_UNAVAILABLE'});
+ db.exec("UPDATE commerce_accounts SET state='suspended' WHERE role='owner'; UPDATE commerce_accounts SET state='active' WHERE role='owner';");
+ await assert.rejects(auth.redeem({inviteToken:b.token,password:pass}),{code:'INVITE_UNAVAILABLE'});
+ const next=await auth.login({handle:'fixture.owner',password:pass});
+ const replacement=auth.issueSellerInvite({ownerToken:next.token,sellerId:'b',handle:'fixture.b'});
+ assert.equal(auth.requireSeller((await auth.redeem({inviteToken:replacement.token,password:pass})).token,'b').sellerId,'b');
+});
