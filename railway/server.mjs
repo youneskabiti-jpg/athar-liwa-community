@@ -1,5 +1,6 @@
 import {createServer} from 'node:http';
-import {createReadStream,existsSync,lstatSync,readFileSync,realpathSync,statSync} from 'node:fs';
+import {createHash,timingSafeEqual} from 'node:crypto';
+import {createReadStream,existsSync,lstatSync,mkdirSync,readFileSync,realpathSync,statSync} from 'node:fs';
 import {basename,dirname,isAbsolute,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
@@ -13,6 +14,33 @@ const launchHosts='healthcheck.railway.app';
 const ipLoopback='127.0.0.1';
 const safeOrigin=/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.up\.railway\.app$/;
 const volumeFile='athar-railway-demo.sqlite3';
+const previewFile='athar-production-preview.sqlite3';
+const previewGate=/^[0-9a-f]{64}$/;
+const platformId=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+function previewSettings(env,origin){
+ const digest=env.ATHAR_PREVIEW_ACCESS_SHA256;
+ if(!previewGate.test(digest??'')||/^0{64}$/.test(digest))throw Error('Independent ATHAR_PREVIEW_ACCESS_SHA256 required.');
+ return {origin,previewGateHash:Buffer.from(digest,'hex')};
+}
+function isolatedPreviewPath(dir){
+ const target=join(dir,'athar-production-preview-v1');
+ try{mkdirSync(target,{mode:0o700});}catch(e){if(e.code!=='EEXIST')throw e;}
+ const st=lstatSync(target);
+ if(!st.isDirectory()||realpathSync(target)!==target||(st.mode&0o077)!==0)
+  throw Error('Production preview requires a private, non-symlink directory.');
+ for(const suffix of ['','-wal','-shm','-journal']){
+  try{
+   const x=lstatSync(join(target,previewFile+suffix));
+   if(!x.isFile()||x.nlink!==1||(x.mode&0o077)!==0)throw Error('Invalid production preview file.');
+  }catch(e){if(e.code!=='ENOENT')throw e;}
+ }
+ return join(target,previewFile);
+}
+function previewAuthorized(header,hash){
+ if(typeof header!=='string')return false;
+ const match=/^Bearer ([0-9a-f]{64})$/.exec(header);
+ return Boolean(match&&timingSafeEqual(createHash('sha256').update(match[1],'ascii').digest(),hash));
+}
 // These two allowlisted, lockfile-pinned public packages never read cookies or database records.
 const aiRuntime={
  '/ai-runtime.mjs':['index.js','text/javascript; charset=utf-8'],
@@ -50,6 +78,22 @@ function port(v){
  return Number(v);
 }
 export function config(env=process.env){
+ if(env.ATHAR_RUNTIME==='railway-preview'){
+  if(!platformId.test(env.ATHAR_PREVIEW_SERVICE_ID??'')||env.RAILWAY_SERVICE_ID!==env.ATHAR_PREVIEW_SERVICE_ID
+   ||!platformId.test(env.ATHAR_PREVIEW_ENVIRONMENT_ID??'')||env.RAILWAY_ENVIRONMENT_ID!==env.ATHAR_PREVIEW_ENVIRONMENT_ID
+   ||env.ATHAR_VOLUME!==volumes||env.RAILWAY_VOLUME_MOUNT_PATH!==volumes||!mountVerified(volumes))
+   throw Error('Exact Railway preview identity and mounted /data volume required; no fallback storage.');
+  if(!env.RAILWAY_PUBLIC_DOMAIN)throw Error('Railway preview public domain required.');
+  const origin=canonical(env.ATHAR_PREVIEW_ORIGIN,env.RAILWAY_PUBLIC_DOMAIN);
+  const n=port(env.PORT);if(n===0)throw Error('Railway PORT must be nonzero.');
+  return {...previewSettings(env,origin),mode:'preview',bind:'0.0.0.0',dir:volumes,port:n};
+ }
+ if(env.ATHAR_RUNTIME==='local-preview-test'){
+  if(env.RAILWAY_SERVICE_ID||env.RAILWAY_ENVIRONMENT_ID||env.RAILWAY_VOLUME_MOUNT_PATH||env.ATHAR_VOLUME)
+   throw Error('Local-test mode refuses Railway variables or the public volume.');
+  const origin=canonical(env.ATHAR_TEST_PUBLIC_ORIGIN);
+  return {...previewSettings(env,origin),mode:'preview',bind:ipLoopback,dir:localDir(env.ATHAR_LOCAL_DATA_DIR),port:port(env.PORT??'0')};
+ }
  if(env.ATHAR_RUNTIME==='railway'){
   if(!env.RAILWAY_SERVICE_ID || !env.RAILWAY_ENVIRONMENT_ID || env.ATHAR_VOLUME!==volumes || env.RAILWAY_VOLUME_MOUNT_PATH!==volumes || !mountVerified(volumes))
    throw Error('Dedicated Railway service and mounted /data volume required; no fallback storage.');
@@ -92,6 +136,18 @@ async function handle(req,res,settings,db,selfPort){
   if(!official&&!readiness)return responseError(res,421,'Invalid host.');
   const url=new URL(target,origin);
   if(url.origin!==origin.origin)return responseError(res,400,'Invalid request.');
+  if(settings.mode==='preview'){
+   // The demo worker is never invoked, including on health and market routes.
+   const health=method==='GET'&&target===HEALTH;
+   const status=method==='GET'&&target==='/api/preview/status'
+     &&official&&previewAuthorized(req.headers.authorization,settings.previewGateHash);
+   if(!health&&!status)return responseError(res,404,'Route unavailable.');
+   const schema=await db.prepare("SELECT mode FROM athar_preview_identity WHERE singleton=1").first();
+   if(schema?.mode!=='production-preview')return responseError(res,503,'Preview unavailable.');
+   res.writeHead(200,{'content-type':'application/json; charset=utf-8','cache-control':'no-store',
+    'x-content-type-options':'nosniff','strict-transport-security':'max-age=31536000'});
+   return res.end(JSON.stringify(health?{ok:true}:{ok:true,mode:'production-preview',realOrders:false}));
+  }
   if(official&&serveAiRuntime(method,url,res,settings))return;
   if(official&&method==='GET'&&url.pathname==='/api/ai/health'){
    const sha=process.env.RAILWAY_GIT_COMMIT_SHA??'';
@@ -128,7 +184,9 @@ async function handle(req,res,settings,db,selfPort){
 function main(){
  const settings=config();
  process.umask(0o077);
- const db=openDb(join(settings.dir,volumeFile),fileURLToPath(new URL('../dist/drizzle',import.meta.url)));
+ const preview=settings.mode==='preview';
+ const db=openDb(preview?isolatedPreviewPath(settings.dir):join(settings.dir,volumeFile),
+  fileURLToPath(new URL(preview?'../dist/drizzle-preview':'../dist/drizzle',import.meta.url)));
  const server=createServer({maxHeaderSize:16384,requestTimeout:10000,headersTimeout:6000},(req,res)=>void handle(req,res,settings,db,()=>server.address().port));
  server.maxRequestsPerSocket=100;
  server.once('error',e=>{db.close();console.error('ATHAR Railway listener failed.');process.exitCode=1;});
