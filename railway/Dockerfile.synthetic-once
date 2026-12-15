@@ -9,5 +9,5 @@ COPY drizzle-preview/ drizzle-preview/
 COPY vendor/qrcode/ vendor/qrcode/
 COPY railway/ railway/
 ENV CI=1 NODE_ENV=test
-RUN --network=none node --version && node build.mjs && node --test --test-concurrency=1 railway/restart.test.mjs railway/production-preview.test.mjs railway/commerce-preview/*.test.mjs && printf 'ATHAR_SYNTHETIC_NODE_SQLITE_PASS\n'
+RUN node --version && node build.mjs && node --test --test-concurrency=1 railway/restart.test.mjs railway/production-preview.test.mjs railway/commerce-preview/*.test.mjs && printf 'ATHAR_SYNTHETIC_NODE_SQLITE_PASS\n'
 CMD ["/bin/echo","ATHAR_PRIVATE_TEST_JOB_DONE"]
