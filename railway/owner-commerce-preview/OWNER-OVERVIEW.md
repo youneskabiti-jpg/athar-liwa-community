@@ -1,0 +1,4 @@
+# Owner overview, isolated candidate
+Not mounted. No HTTP deployment, data writes, or UI changes.
+Invoke `makeOwnerCommerceOverview({db,auth})(ownerToken)` only on the isolated commerce schema and with the existing instance of `createInviteAuth`. It authorizes before reading and returns aggregate seller, order and zero-stock SKU counts only. No customer records, IDs, credentials, or revenue.
+Before attaching a future GET route: use only verified owner session with expiry, generic unauthorized response, Cache-Control: no-store, and no token in URL or logging. Test all 0000/0001/0002 migrations on disposable SQLite using seeded synthetic rows and verify real owner, wrong role, revoked and expired sessions; confirm no behavior change to demo. The included test mocks dependencies. Do not publish based on mock data.
