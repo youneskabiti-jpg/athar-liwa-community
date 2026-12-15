@@ -53,7 +53,7 @@ CREATE TABLE commerce_notice_outbox (
  kind TEXT NOT NULL,
  created_at TEXT NOT NULL,
  PRIMARY KEY(seller_id,order_id,kind),
- FOREIGN KEY(seller_id,order_id,kind) REFERENCES commerce_order_events(seller_id,order_id)
+ FOREIGN KEY(seller_id,order_id,kind) REFERENCES commerce_order_events(seller_id,order_id,kind)
 ) STRICT;
 
 CREATE TRIGGER commerce_order_lines_no_updates BEFORE UPDATE ON commerce_order_lines

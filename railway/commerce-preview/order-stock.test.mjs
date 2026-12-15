@@ -69,3 +69,12 @@ test('module rejects a database with foreign keys disabled',t=>{
  const {db}=fixture(t);db.exec('PRAGMA foreign_keys=OFF;');
  assert.throws(()=>createOrderStock(db),{code:'FOREIGN_KEYS_REQUIRED'});
 });
+
+test('outbox foreign key references the exact seller, order and event kind',t=>{
+ const {db,domain}=fixture(t);
+ const o=domain.submit(checkout('a',[{sku:'dates',grams:100}]));
+ assert.throws(()=>db.prepare("INSERT INTO commerce_notice_outbox(seller_id,order_id,kind,created_at) VALUES('a',?,'order_confirmed','fixture')").run(o.id),/FOREIGN KEY/);
+ assert.throws(()=>db.prepare("INSERT INTO commerce_notice_outbox(seller_id,order_id,kind,created_at) VALUES('b',?,'order_requested','fixture')").run(o.id),/FOREIGN KEY/);
+ assert.equal(count(db,'commerce_notice_outbox'),1);
+ assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+});
