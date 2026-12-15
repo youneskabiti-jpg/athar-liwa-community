@@ -1,0 +1,9 @@
+# Isolated order and stock model (no runtime wiring)
+
+This folder is a separately reviewable fixture/domain unit. Neither SQL nor module is copied or loaded by the current server, Docker image, demo migration or preview migration. Do not import real seller, contact or request records here. No checkout UI, HTTP routes, account enrollment, notifications delivery, price/tax calculation, payment, invoicing or deployment is included.
+
+A checkout belongs to one seller of record. The seller is responsible for invoicing and fulfillment; this unit records grams only. A pending order does not reserve stock. Only an active account of that same active seller can confirm. Confirmation takes a SQLite write lock, applies guarded per-SKU decrements, appends immutable stock/order history, and rolls everything back if any SKU lacks stock. Retrying confirmation does not repeat the decrement. Checkout idempotency is scoped to seller plus opaque customer reference; a changed cart with the same key is rejected. The persisted notification outbox contains only immutable order references and the event type; this unit does not transmit anything. Future cancellation/fulfillment needs explicit separate policy.
+
+Provider callers must verify identities and derive seller/customer context server-side; accepting actor/account IDs supplied by an HTTP caller is not authentication. Before production, add owner/seller auth, notifications permission and a transactional delivery worker, product/cart pricing snapshots, legal-approved notices and customer relationship handling, fraud/rate limits, and independent backup/restore. Do not accept real orders until the end-to-end workflow is tested.
+
+Run the deterministic Node.js 24 fixture alone with `node --test railway/commerce-preview/order-stock.test.mjs`. It loads SQLite in memory, not the published deployment or a production volume.
