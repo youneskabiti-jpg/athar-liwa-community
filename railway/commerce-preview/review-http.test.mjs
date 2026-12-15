@@ -95,6 +95,12 @@ test('isolated HTTP router gates seller, owner and synthetic customer order flow
    const created=await call('fixture-orders',{value:checkout});assert.equal(created.status,201);
    assert.equal((await call('fixture-orders',{value:checkout})).data.replayed,true);
    assert.deepEqual((await call('seller/orders',{cookie:sb})).data,{orders:[]});
+   assert.equal((await call('owner/overview',{cookie:sa})).status,403);
+   const overview=await call('owner/overview',{cookie:oc});
+   assert.equal(overview.status,200);assert.equal(overview.headers['cache-control'],'no-store');
+   assert.deepEqual(overview.data,{sellersPending:0,sellersActive:2,sellersSuspended:0,ordersRequested:1,ordersConfirmed:0,zeroStockSkus:0});
+   assert.equal((await call('seller/panel',{cookie:oc})).status,403);
+   assert.deepEqual((await call('seller/panel',{cookie:sb})).data,{inventory:[{sku:'sample',stockGrams:500}],orders:[]});
    assert.equal((await call('seller/orders',{cookie:sa})).data.orders[0].lines[0].grams,400);
    const path='seller/orders/'+created.data.id+'/confirm';
    assert.equal((await call(path,{cookie:sb,value:{}})).status,404);

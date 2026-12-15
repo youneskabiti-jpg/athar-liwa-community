@@ -16,6 +16,10 @@ const ipLoopback='127.0.0.1';
 const safeOrigin=/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.up\.railway\.app$/;
 const volumeFile='athar-railway-demo.sqlite3';
 const previewFile='athar-production-preview.sqlite3';
+const productionFile='athar-production.sqlite3';
+const DEMO_RAILWAY_SERVICE='99d974db-144e-46ec-a26a-867d161f7fd0';
+const DEMO_RAILWAY_ENVIRONMENT='77f55cb1-bfeb-474f-b00a-595e45d3f2a7';
+const DEMO_RAILWAY_HOST='athar-365-production.up.railway.app';
 const previewGate=/^[0-9a-f]{64}$/;
 const platformId=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 function previewSettings(env,origin){
@@ -23,19 +27,26 @@ function previewSettings(env,origin){
  if(!previewGate.test(digest??'')||/^0{64}$/.test(digest))throw Error('Independent ATHAR_PREVIEW_ACCESS_SHA256 required.');
  return {origin,previewGateHash:Buffer.from(digest,'hex')};
 }
-function isolatedPreviewPath(dir,commerceReview=false){
- const target=join(dir,commerceReview?'athar-commerce-review-v1':'athar-production-preview-v1');
+function isolatedCommercePath(dir,{commerceReview=false,production=false}={}){
+ // Refuse any known demo/review data marker on a proposed production volume.
+ if(production)for(const name of [volumeFile,volumeFile+'-wal',volumeFile+'-shm',
+  'athar-commerce-review-v1','athar-production-preview-v1']){
+  try{lstatSync(join(dir,name));throw Error('Production requires a separate data volume.');}
+  catch(e){if(e.code!=='ENOENT')throw e;}
+ }
+ const target=join(dir,production?'athar-production-v1':commerceReview?'athar-commerce-review-v1':'athar-production-preview-v1');
+ const file=production?productionFile:previewFile;
  try{mkdirSync(target,{mode:0o700});}catch(e){if(e.code!=='EEXIST')throw e;}
  const st=lstatSync(target);
  if(!st.isDirectory()||realpathSync(target)!==target||(st.mode&0o077)!==0)
   throw Error('Production preview requires a private, non-symlink directory.');
  for(const suffix of ['','-wal','-shm','-journal']){
   try{
-   const x=lstatSync(join(target,previewFile+suffix));
+   const x=lstatSync(join(target,file+suffix));
    if(!x.isFile()||x.nlink!==1||(x.mode&0o077)!==0)throw Error('Invalid production preview file.');
   }catch(e){if(e.code!=='ENOENT')throw e;}
  }
- return join(target,previewFile);
+ return join(target,file);
 }
 function previewAuthorized(header,hash){
  if(typeof header!=='string')return false;
@@ -79,6 +90,25 @@ function port(v){
  return Number(v);
 }
 export function config(env=process.env){
+ if(env.ATHAR_RUNTIME==='railway-production'){
+  if(![undefined,'disabled'].includes(env.ATHAR_REAL_REQUESTS))throw Error('Real requests are disabled on this release.');
+  if(env.RAILWAY_SERVICE_ID===DEMO_RAILWAY_SERVICE||env.RAILWAY_ENVIRONMENT_ID===DEMO_RAILWAY_ENVIRONMENT
+   ||env.RAILWAY_PUBLIC_DOMAIN===DEMO_RAILWAY_HOST)throw Error('Production refuses the demo environment, service and domain.');
+  for(const [actual,expected] of [
+   [env.RAILWAY_PROJECT_ID,env.ATHAR_PRODUCTION_PROJECT_ID],
+   [env.RAILWAY_ENVIRONMENT_ID,env.ATHAR_PRODUCTION_ENVIRONMENT_ID],
+   [env.RAILWAY_SERVICE_ID,env.ATHAR_PRODUCTION_SERVICE_ID]
+  ])if(!platformId.test(expected??'')||actual!==expected)throw Error('Exact Railway production identity required.');
+  if(env.ATHAR_VOLUME!==volumes||env.RAILWAY_VOLUME_MOUNT_PATH!==volumes||!mountVerified(volumes))
+   throw Error('Production requires the verified persistent volume; no fallback storage.');
+  if(!env.RAILWAY_PUBLIC_DOMAIN)throw Error('Railway production public domain required.');
+  const origin=canonical(env.ATHAR_PRODUCTION_ORIGIN,env.RAILWAY_PUBLIC_DOMAIN),n=port(env.PORT);
+  if(n===0)throw Error('Railway production PORT must be nonzero.');
+  const digest=env.ATHAR_PRODUCTION_ACCESS_SHA256;
+  if(!previewGate.test(digest??'')||/^0{64}$/.test(digest)||digest===env.ATHAR_PREVIEW_ACCESS_SHA256)
+   throw Error('Independent ATHAR_PRODUCTION_ACCESS_SHA256 required.');
+  return {mode:'production',bind:'0.0.0.0',dir:volumes,port:n,origin,previewGateHash:Buffer.from(digest,'hex')};
+ }
  if(env.ATHAR_RUNTIME==='railway-preview'){
   if(!platformId.test(env.ATHAR_PREVIEW_SERVICE_ID??'')||env.RAILWAY_SERVICE_ID!==env.ATHAR_PREVIEW_SERVICE_ID
    ||!platformId.test(env.ATHAR_PREVIEW_ENVIRONMENT_ID??'')||env.RAILWAY_ENVIRONMENT_ID!==env.ATHAR_PREVIEW_ENVIRONMENT_ID
@@ -140,19 +170,21 @@ async function handle(req,res,settings,db,selfPort,commerceReview){
   if(!official&&!readiness)return responseError(res,421,'Invalid host.');
   const url=new URL(target,origin);
   if(url.origin!==origin.origin)return responseError(res,400,'Invalid request.');
-  if(settings.mode==='preview'){
-   // The demo worker is never invoked, including on health and market routes.
-   if(commerceReview&&official&&url.pathname.startsWith('/api/commerce-review/')){
+  if(settings.mode==='preview'||settings.mode==='production'){
+   // Isolated hosted runtimes never invoke the demo worker, even for readiness.
+   const production=settings.mode==='production';
+   const commercePrefix=production?'/api/commerce/':'/api/commerce-review/';
+   if(commerceReview&&official&&url.pathname.startsWith(commercePrefix)){
     if(!previewAuthorized(req.headers.authorization,settings.previewGateHash))return responseError(res,404,'Route unavailable.');
     return await commerceReview(req,res,{origin:origin.origin,path:url.pathname,readBody});
    }
    const health=method==='GET'&&target===HEALTH;
-   const status=method==='GET'&&target==='/api/preview/status'
+   const status=!production&&method==='GET'&&target==='/api/preview/status'
      &&official&&previewAuthorized(req.headers.authorization,settings.previewGateHash);
    if(!health&&!status)return responseError(res,404,'Route unavailable.');
    const q=db.prepare("SELECT mode FROM athar_preview_identity WHERE singleton=1");
    const schema=commerceReview?q.get():await q.first();
-   if(schema?.mode!=='production-preview')return responseError(res,503,'Preview unavailable.');
+   if(schema?.mode!==(production?'production':'production-preview'))return responseError(res,503,'Service unavailable.');
    res.writeHead(200,{'content-type':'application/json; charset=utf-8','cache-control':'no-store',
     'x-content-type-options':'nosniff','strict-transport-security':'max-age=31536000'});
    return res.end(JSON.stringify(health?{ok:true}:{ok:true,mode:'production-preview',realOrders:false}));
@@ -194,11 +226,14 @@ function main(){
  const settings=config();
  process.umask(0o077);
  const preview=settings.mode==='preview';
+ const production=settings.mode==='production';
  const review=preview&&settings.commerceReview===true;
- const migrations=review?'../dist/drizzle-commerce-review':preview?'../dist/drizzle-preview':'../dist/drizzle';
- const db=openDb(preview?isolatedPreviewPath(settings.dir,review):join(settings.dir,volumeFile),
-  fileURLToPath(new URL(migrations,import.meta.url)),{nativeOnly:review});
- const commerceReview=review?createCommerceReviewRouter(db,{localFixture:settings.localCommerceFixture}):null;
+ const migrations=production?'../dist/drizzle-commerce-production':review?'../dist/drizzle-commerce-review':preview?'../dist/drizzle-preview':'../dist/drizzle';
+ const db=openDb(preview||production?isolatedCommercePath(settings.dir,{commerceReview:review,production}):join(settings.dir,volumeFile),
+  fileURLToPath(new URL(migrations,import.meta.url)),{nativeOnly:review||production});
+ const commerceReview=review||production?createCommerceReviewRouter(db,{
+  localFixture:settings.localCommerceFixture===true,deploymentMode:production?'production':'production-preview'
+ }):null;
  const server=createServer({maxHeaderSize:16384,requestTimeout:10000,headersTimeout:6000},
   (req,res)=>void handle(req,res,settings,db,()=>server.address().port,commerceReview));
  server.maxRequestsPerSocket=100;

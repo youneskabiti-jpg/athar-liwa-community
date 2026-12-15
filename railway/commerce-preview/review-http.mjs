@@ -1,8 +1,8 @@
 import {createInviteAuth} from './invite-auth.mjs';
 import {createOrderStock} from './order-stock.mjs';
+import {makeOwnerCommerceOverview} from '../owner-commerce-preview/owner-overview.mjs';
 
-const api='/api/commerce-review/';
-const cookieKey='__Host-athar_review';
+
 const opaque=/^[a-f0-9]{64}$/;
 const label=/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const fixtureCustomer='3'.repeat(32);
@@ -20,10 +20,10 @@ const boundedKdf=()=>{
  };
 };
 function failure(status,message){return Object.assign(new Error(message),{httpStatus:status});}
-function cookie(token,seconds){
+function cookie(cookieKey,token,seconds){
  return `${cookieKey}=${token}; Path=/; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Strict`;
 }
-function sessionToken(header){
+function sessionToken(cookieKey,header){
  if(typeof header!=='string')return null;
  const v=header.split(';').map(x=>x.trim()).filter(x=>x.startsWith(cookieKey+'='));
  if(v.length!==1)return null;
@@ -57,16 +57,27 @@ const expectedErrors={
  INVALID_INPUT:[400,'Invalid request fields.']
 };
 
-export function createCommerceReviewRouter(db,{localFixture=false}={}){
- const auth=createInviteAuth(db), orders=createOrderStock(db), limitKdf=boundedKdf();
+export function createCommerceReviewRouter(db,{localFixture=false,deploymentMode='production-preview'}={}){
+ if(!['production-preview','production'].includes(deploymentMode)||(deploymentMode==='production'&&localFixture))
+  throw Error('COMMERCE_ROUTING_MODE_REFUSED');
+ const production=deploymentMode==='production';
+ const api=production?'/api/commerce/':'/api/commerce-review/';
+ const cookieKey=production?'__Host-athar_commerce':'__Host-athar_review';
+ const auth=createInviteAuth(db,{databaseMode:deploymentMode});
+ // No order mutation capability is constructed in production or hosted review.
+ const orders=localFixture?createOrderStock(db):null,limitKdf=boundedKdf();
+ const overview=makeOwnerCommerceOverview({db,auth});
  const readOrders=db.prepare(`SELECT id,state,created_at,confirmed_at FROM commerce_orders
    WHERE seller_id=? ORDER BY created_at DESC,id DESC LIMIT 50`);
  const readLines=db.prepare('SELECT sku,grams FROM commerce_order_lines WHERE seller_id=? AND order_id=? ORDER BY sku');
+ const inventory=db.prepare(`SELECT sku,stock_grams FROM commerce_inventory WHERE seller_id=? ORDER BY sku LIMIT 100`);
+ const sellerOrders=sellerId=>readOrders.all(sellerId).map(x=>({...x,lines:readLines.all(sellerId,x.id)}));
  return async function route(req,res,{origin,path,readBody}){
   try{
    // Router is reachable only after the outer exact HTTPS host and opaque gate checks.
    // Never accept user identity, role or tenant from an HTTP request body.
-   const method=req.method, token=sessionToken(req.headers.cookie);
+   const method=req.method,token=sessionToken(cookieKey,req.headers.cookie);
+   if(!path.startsWith(api))return respond(res,404,{error:'Route unavailable.'});
    const action=/^\/api\/commerce-review\/seller\/orders\/([^/]+)\/confirm$/.exec(path);
    if(!localFixture&&(path===api+'fixture-orders'||action))return respond(res,404,{error:'Route unavailable.'});
    if(method==='POST'&&req.headers.origin!==origin)return respond(res,403,{error:'Invalid request origin.'});
@@ -80,12 +91,12 @@ export function createCommerceReviewRouter(db,{localFixture=false}={}){
     const data=await payload(req,readBody,redeem?['inviteToken','password']:['handle','password']);
     const result=await limitKdf(()=>redeem?auth.redeem(data):auth.login(data));
     if(token)auth.revoke(token);
-    return respond(res,200,{ok:true},cookie(result.token,1800));
+    return respond(res,200,{ok:true},cookie(cookieKey,result.token,1800));
    }
    if(method==='POST'&&path===api+'auth/logout'){
     await payload(req,readBody,[]);
     auth.revoke(token);
-    return respond(res,200,{ok:true},cookie('',0));
+    return respond(res,200,{ok:true},cookie(cookieKey,'',0));
    }
    if(method==='POST'&&path===api+'owner/seller-invites'){
     auth.requireOwner(token);
@@ -93,10 +104,14 @@ export function createCommerceReviewRouter(db,{localFixture=false}={}){
     const invite=auth.issueSellerInvite({ownerToken:token,sellerId,handle});
     return respond(res,201,{invite:invite.token,expiresAt:invite.expiresAt});
    }
-   if(method==='GET'&&path===api+'seller/orders'){
-    const principal=auth.requireSeller(token);
-    const list=readOrders.all(principal.sellerId).map(x=>({...x,lines:readLines.all(principal.sellerId,x.id)}));
-    return respond(res,200,{orders:list});
+   if(method==='GET'&&path===api+'owner/overview')return respond(res,200,overview(token));
+   if(method==='GET'&&(path===api+'seller/orders'||path===api+'seller/panel')){
+    const principal=auth.requireSeller(token),orders=sellerOrders(principal.sellerId);
+    if(path.endsWith('/panel'))return respond(res,200,{
+     orders,
+     inventory:inventory.all(principal.sellerId).map(x=>({sku:x.sku,stockGrams:x.stock_grams}))
+    });
+    return respond(res,200,{orders});
    }
    if(method==='POST'&&action&&label.test(action[1])){
     await payload(req,readBody,[]);

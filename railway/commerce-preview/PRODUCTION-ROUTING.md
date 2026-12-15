@@ -1,0 +1,9 @@
+# Production routing foundation: still closed to real orders
+
+The current default Railway runtime remains the existing demo, with its same design, paths and data. It is deliberately rejected as a target for the new production runtime using its known Railway environment, service and hostname. Do not change any existing deployment, volume or domain to try this candidate.
+
+Production configuration must pin exact separately verified Railway project, environment and service IDs, and match the Railway-provided HTTPS hostname to the independently configured production origin. The persistent volume must be newly dedicated and free of known demo/review files; it initializes a separate production schema without user, seller, catalogue, inventory or order seeds. No fallback or import from demo exists. A separate high-entropy API gate is required; the production cookie and route prefix are distinct from review. Production accepts no setting that enables real requests.
+
+The protected owner endpoint `GET /api/commerce/owner/overview` returns six aggregate counts with no customer records. The seller endpoint `GET /api/commerce/seller/panel` reads only the verified seller's inventory and order reference/weight/status list. These are backend read views, not a redesign or final public owner/seller UI. Prod uses none of the local fixture order handlers, writes no orders or outbox entries, and cannot serve demo content. Bootstrap remains a trusted offline operation. No credentials or public domain were provisioned. Custom domain allowlisting, production identity confirmation, approvals, a live storefront, durable notification delivery, commerce policy evidence, recovery tests and deployment are separate gates.
+
+Run Node 24 `npm test`, then `node --test railway/restart.test.mjs railway/production-preview.test.mjs railway/commerce-preview/*.test.mjs railway/owner-commerce-preview/*.test.mjs` against synthetic local fixtures only.

@@ -26,9 +26,10 @@ function atomic(db,step){
  try{const out=step();db.exec('COMMIT');return out;}
  catch(e){db.exec('ROLLBACK');throw e;}
 }
-function verifyDB(db){
+function verifyDB(db,databaseMode){
+ if(!['production','production-preview'].includes(databaseMode))fail('COMMERCE_DATABASE_MODE_REFUSED');
  if(db.prepare('PRAGMA foreign_keys').get()?.foreign_keys!==1)fail('FOREIGN_KEYS_REQUIRED');
- if(db.prepare("SELECT mode FROM athar_preview_identity WHERE singleton=1").get()?.mode!=='production-preview')
+ if(db.prepare("SELECT mode FROM athar_preview_identity WHERE singleton=1").get()?.mode!==databaseMode)
   fail('COMMERCE_PREVIEW_DATABASE_REQUIRED');
 }
 function lookupSession(db,token,at){
@@ -54,8 +55,8 @@ function clock(clockFn){
 }
 
 // Trusted offline DB operator only. Never expose this function via HTTP.
-export function bootstrapOwnerInvite(db,handle,{now=clockDefault}={}){
- verifyDB(db);if(!handleInput(handle))fail('INVALID_HANDLE');
+export function bootstrapOwnerInvite(db,handle,{now=clockDefault,databaseMode='production-preview'}={}){
+ verifyDB(db,databaseMode);if(!handleInput(handle))fail('INVALID_HANDLE');
  return atomic(db,()=>{
   const at=clock(now);
   if(db.prepare("SELECT 1 FROM commerce_accounts WHERE role='owner' LIMIT 1").get()
@@ -66,8 +67,8 @@ export function bootstrapOwnerInvite(db,handle,{now=clockDefault}={}){
  });
 }
 
-export function createInviteAuth(db,{now=clockDefault}={}){
- verifyDB(db);
+export function createInviteAuth(db,{now=clockDefault,databaseMode='production-preview'}={}){
+ verifyDB(db,databaseMode);
  const usableInvite=db.prepare(`SELECT i.* FROM commerce_auth_invites i
    LEFT JOIN commerce_sellers s ON s.id=i.seller_id
    LEFT JOIN commerce_accounts creator ON creator.id=i.creator_account_id
