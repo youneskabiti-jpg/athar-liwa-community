@@ -1,0 +1,13 @@
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+COPY build.mjs server.mjs qr.mjs athar-ai-market.mjs athar-ai-insights.mjs athar-ai-intent.mjs ./
+COPY public/ public/
+COPY drizzle/ drizzle/
+COPY drizzle-preview/ drizzle-preview/
+COPY vendor/qrcode/ vendor/qrcode/
+COPY railway/ railway/
+ENV CI=1 NODE_ENV=test
+RUN --network=none node --version && node build.mjs && node --test --test-concurrency=1 railway/restart.test.mjs railway/production-preview.test.mjs railway/commerce-preview/*.test.mjs && printf 'ATHAR_SYNTHETIC_NODE_SQLITE_PASS\n'
+CMD ["/bin/echo","ATHAR_PRIVATE_TEST_JOB_DONE"]
