@@ -22,6 +22,7 @@ COPY vendor/qrcode/NOTICE vendor/qrcode/APACHE-2.0.txt /app/licenses/qrcode/
 COPY railway/server.mjs railway/sqlite.mjs railway/
 COPY railway/commerce-preview/review-http.mjs railway/commerce-preview/invite-auth.mjs railway/commerce-preview/order-stock.mjs railway/commerce-preview/
 COPY railway/owner-commerce-preview/owner-overview.mjs railway/owner-commerce-preview/
+COPY railway/main-storefront/main-http.mjs railway/main-storefront/main-ui.mjs railway/main-storefront/main.css railway/main-storefront/index.html railway/main-storefront/
 RUN printf '{"type":"module"}\n' > package.json
 ENV NODE_ENV=production ATHAR_RUNTIME=railway
 CMD ["node","railway/server.mjs"]

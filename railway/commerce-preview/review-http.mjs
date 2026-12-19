@@ -1,3 +1,4 @@
+import {createMainEntry} from '../main-storefront/main-http.mjs';
 import {createInviteAuth} from './invite-auth.mjs';
 import {createOrderStock} from './order-stock.mjs';
 import {makeOwnerCommerceOverview} from '../owner-commerce-preview/owner-overview.mjs';
@@ -57,7 +58,7 @@ const expectedErrors={
  INVALID_INPUT:[400,'Invalid request fields.']
 };
 
-export function createCommerceReviewRouter(db,{localFixture=false,deploymentMode='production-preview'}={}){
+export function createCommerceReviewRouter(db,{localFixture=false,deploymentMode='production-preview',mainUi=false}={}){
  if(!['production-preview','production'].includes(deploymentMode)||(deploymentMode==='production'&&localFixture))
   throw Error('COMMERCE_ROUTING_MODE_REFUSED');
  const production=deploymentMode==='production';
@@ -67,17 +68,24 @@ export function createCommerceReviewRouter(db,{localFixture=false,deploymentMode
  // No order mutation capability is constructed in production or hosted review.
  const orders=localFixture?createOrderStock(db):null,limitKdf=boundedKdf();
  const overview=makeOwnerCommerceOverview({db,auth});
+ const accepted=production&&mainUi?db.prepare('SELECT 1 FROM commerce_account_consent WHERE account_id=?'):null;
+ const main=accepted?createMainEntry(db,auth,id=>Boolean(id&&accepted.get(id))):null;
  const readOrders=db.prepare(`SELECT id,state,created_at,confirmed_at FROM commerce_orders
    WHERE seller_id=? ORDER BY created_at DESC,id DESC LIMIT 50`);
  const readLines=db.prepare('SELECT sku,grams FROM commerce_order_lines WHERE seller_id=? AND order_id=? ORDER BY sku');
  const inventory=db.prepare(`SELECT sku,stock_grams FROM commerce_inventory WHERE seller_id=? ORDER BY sku LIMIT 100`);
  const sellerOrders=sellerId=>readOrders.all(sellerId).map(x=>({...x,lines:readLines.all(sellerId,x.id)}));
- return async function route(req,res,{origin,path,readBody}){
+ return async function route(req,res,{origin,path,readBody,publicEntry=false}){
   try{
    // Router is reachable only after the outer exact HTTPS host and opaque gate checks.
    // Never accept user identity, role or tenant from an HTTP request body.
    const method=req.method,token=sessionToken(cookieKey,req.headers.cookie);
    if(!path.startsWith(api))return respond(res,404,{error:'Route unavailable.'});
+   if(publicEntry){
+    const done=main&&await main(req,res,{origin,path,readBody,token:sessionToken('__Host-athar_main',req.headers.cookie),
+     respond:(...args)=>respond(res,...args),sessionCookie:(t,seconds)=>cookie('__Host-athar_main',t,seconds),payload,limitKdf});
+    if(!done)return respond(res,404,{error:'Route unavailable.'});return;
+   }
    const action=/^\/api\/commerce-review\/seller\/orders\/([^/]+)\/confirm$/.exec(path);
    if(!localFixture&&(path===api+'fixture-orders'||action))return respond(res,404,{error:'Route unavailable.'});
    if(method==='POST'&&req.headers.origin!==origin)return respond(res,403,{error:'Invalid request origin.'});

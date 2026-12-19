@@ -74,7 +74,7 @@ export function createInviteAuth(db,{now=clockDefault,databaseMode='production-p
    LEFT JOIN commerce_accounts creator ON creator.id=i.creator_account_id
    WHERE i.token_hash=? AND i.expires_at>? AND i.redeemed_at IS NULL AND i.revoked_at IS NULL
    AND (i.role='owner' OR (i.role='seller' AND s.state='active' AND creator.role='owner' AND creator.state='active'))`);
- const credentials=db.prepare(`SELECT c.account_id,c.password_salt,c.password_hash FROM commerce_auth_credentials c
+ const credentials=db.prepare(`SELECT c.account_id,c.password_salt,c.password_hash,a.role FROM commerce_auth_credentials c
   JOIN commerce_accounts a ON a.id=c.account_id LEFT JOIN commerce_sellers s ON s.id=a.seller_id
   WHERE c.handle=? AND a.state='active' AND (a.role='owner' OR (a.role='seller' AND s.state='active'))`);
  const handleExists=db.prepare('SELECT 1 FROM commerce_auth_credentials WHERE handle=?');
@@ -98,14 +98,15 @@ export function createInviteAuth(db,{now=clockDefault,databaseMode='production-p
     return newInvite(db,{role:'seller',sellerId,handle,creator:owner.accountId,at,ttl:SELLER_INVITE_TTL});
    });
   },
-  async redeem({inviteToken,password}){
+  async redeem({inviteToken,password,role,consentVersion}){
    if(!tokenInput(inviteToken)||!passwordInput(password))fail('INVALID_INPUT');
    const hash=hashToken(inviteToken);
-   if(!usableInvite.get(hash,clock(now)))fail('INVITE_UNAVAILABLE');
+   const permitted=i=>Boolean(i&&(!role||i.role===role));
+   if(!permitted(usableInvite.get(hash,clock(now))))fail('INVITE_UNAVAILABLE');
    const salt=randomToken(),verifier=await derive(password,salt);
    return atomic(db,()=>{
     const at=clock(now),i=usableInvite.get(hash,at);
-    if(!i||handleExists.get(i.handle))fail('INVITE_UNAVAILABLE');
+    if(!permitted(i)||handleExists.get(i.handle))fail('INVITE_UNAVAILABLE');
     const exists=i.role==='owner'?db.prepare("SELECT 1 FROM commerce_accounts WHERE role='owner' LIMIT 1").get():
       db.prepare("SELECT 1 FROM commerce_accounts WHERE role='seller' AND seller_id=? LIMIT 1").get(i.seller_id);
     if(exists)fail('INVITE_UNAVAILABLE');
@@ -115,18 +116,21 @@ export function createInviteAuth(db,{now=clockDefault,databaseMode='production-p
     const claimed=db.prepare(`UPDATE commerce_auth_invites SET redeemed_account_id=?,redeemed_at=?
        WHERE token_hash=? AND redeemed_at IS NULL AND revoked_at IS NULL AND expires_at>?`).run(accountId,at,hash,at);
     if(Number(claimed.changes)!==1)fail('INVITE_UNAVAILABLE');
+    if(consentVersion)db.prepare('INSERT INTO commerce_account_consent(account_id,notice_version,accepted_at) VALUES(?,?,?)').run(accountId,consentVersion,at);
     return lease(accountId,at);
    });
   },
-  async login({handle,password}){
+  async login({handle,password,role,noticeVersion}){
    if(!handleInput(handle)||!passwordInput(password))fail('LOGIN_DENIED');
-   const r=credentials.get(handle);
+   const found=credentials.get(handle);
+   const r=!role||found?.role===role?found:null;
    const verifier=await derive(password,r?.password_salt??'0'.repeat(64));
    if(!timingSafeEqual(Buffer.from(verifier,'hex'),Buffer.from(r?.password_hash??'0'.repeat(64),'hex'))||!r)
     fail('LOGIN_DENIED');
    return atomic(db,()=>{
     const current=credentials.get(handle);
-    if(!current||current.account_id!==r.account_id||current.password_hash!==r.password_hash||current.password_salt!==r.password_salt)
+    if(!current||current.account_id!==r.account_id||current.password_hash!==r.password_hash||current.password_salt!==r.password_salt
+     ||(noticeVersion&&!db.prepare('SELECT 1 FROM commerce_account_consent WHERE account_id=? AND notice_version=?').get(current.account_id,noticeVersion)))
      fail('LOGIN_DENIED');
     return lease(r.account_id,clock(now));
    });

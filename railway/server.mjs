@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 import app from '../dist/server/index.js';
 import {openDb} from './sqlite.mjs';
 import {createCommerceReviewRouter} from './commerce-preview/review-http.mjs';
+import {isMainEntryPath,mainStaticPath,noticeVersion} from './main-storefront/main-http.mjs';
 
 const HEALTH='/api/health';
 const MAX_BODY=8192;
@@ -20,6 +21,7 @@ const productionFile='athar-production.sqlite3';
 const DEMO_RAILWAY_SERVICE='99d974db-144e-46ec-a26a-867d161f7fd0';
 const DEMO_RAILWAY_ENVIRONMENT='77f55cb1-bfeb-474f-b00a-595e45d3f2a7';
 const DEMO_RAILWAY_HOST='athar-365-production.up.railway.app';
+const mainAssets=new Set(['/styles.css','/athar-180.png','/athar-192.png']);
 const previewGate=/^[0-9a-f]{64}$/;
 const platformId=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 function previewSettings(env,origin){
@@ -107,7 +109,8 @@ export function config(env=process.env){
   const digest=env.ATHAR_PRODUCTION_ACCESS_SHA256;
   if(!previewGate.test(digest??'')||/^0{64}$/.test(digest)||digest===env.ATHAR_PREVIEW_ACCESS_SHA256)
    throw Error('Independent ATHAR_PRODUCTION_ACCESS_SHA256 required.');
-  return {mode:'production',bind:'0.0.0.0',dir:volumes,port:n,origin,previewGateHash:Buffer.from(digest,'hex')};
+  if(![undefined,'disabled',noticeVersion].includes(env.ATHAR_MAIN_ACCOUNT_NOTICE))throw Error('Unrecognized MAIN account notice.');
+  return {mode:'production',bind:'0.0.0.0',dir:volumes,port:n,origin,previewGateHash:Buffer.from(digest,'hex'),mainUi:env.ATHAR_MAIN_ACCOUNT_NOTICE===noticeVersion};
  }
  if(env.ATHAR_RUNTIME==='railway-preview'){
   if(!platformId.test(env.ATHAR_PREVIEW_SERVICE_ID??'')||env.RAILWAY_SERVICE_ID!==env.ATHAR_PREVIEW_SERVICE_ID
@@ -119,6 +122,13 @@ export function config(env=process.env){
   const n=port(env.PORT);if(n===0)throw Error('Railway PORT must be nonzero.');
   return {...previewSettings(env,origin),mode:'preview',bind:'0.0.0.0',dir:volumes,port:n,
    commerceReview:env.ATHAR_PREVIEW_COMMERCE_REVIEW==='enabled',localCommerceFixture:false};
+ }
+ if(env.ATHAR_RUNTIME==='local-main-test'){
+  if(env.RAILWAY_PROJECT_ID||env.RAILWAY_SERVICE_ID||env.RAILWAY_ENVIRONMENT_ID||env.RAILWAY_VOLUME_MOUNT_PATH||env.ATHAR_VOLUME)
+   throw Error('Local MAIN test refuses Railway identities and volumes.');
+  if(![undefined,'disabled'].includes(env.ATHAR_REAL_REQUESTS))throw Error('Real requests are disabled on this release.');
+  if(!previewGate.test(env.ATHAR_PRODUCTION_ACCESS_SHA256??''))throw Error('Local MAIN test requires a synthetic gate digest.');
+  return {mode:'production',bind:ipLoopback,dir:localDir(env.ATHAR_LOCAL_DATA_DIR),port:port(env.PORT??'0'),origin:null,mainUi:true,previewGateHash:Buffer.from(env.ATHAR_PRODUCTION_ACCESS_SHA256,'hex')};
  }
  if(env.ATHAR_RUNTIME==='local-preview-test'){
   if(env.RAILWAY_SERVICE_ID||env.RAILWAY_ENVIRONMENT_ID||env.RAILWAY_VOLUME_MOUNT_PATH||env.ATHAR_VOLUME)
@@ -174,6 +184,17 @@ async function handle(req,res,settings,db,selfPort,commerceReview){
    // Isolated hosted runtimes never invoke the demo worker, even for readiness.
    const production=settings.mode==='production';
    const commercePrefix=production?'/api/commerce/':'/api/commerce-review/';
+   if(production&&settings.mainUi&&official){
+    if(mainStaticPath(req,res,url.pathname))return;
+    if(mainAssets.has(url.pathname)&&['GET','HEAD'].includes(method)){
+     const response=await app.fetch(new Request(url,{method}),{});
+     const headers=Object.fromEntries(response.headers);
+     headers['strict-transport-security']='max-age=31536000';
+     res.writeHead(response.status,headers);
+     return res.end(method==='HEAD'?undefined:Buffer.from(await response.arrayBuffer()));
+    }
+    if(commerceReview&&isMainEntryPath(url.pathname))return await commerceReview(req,res,{origin:origin.origin,path:url.pathname,readBody,publicEntry:true});
+   }
    if(commerceReview&&official&&url.pathname.startsWith(commercePrefix)){
     if(!previewAuthorized(req.headers.authorization,settings.previewGateHash))return responseError(res,404,'Route unavailable.');
     return await commerceReview(req,res,{origin:origin.origin,path:url.pathname,readBody});
@@ -187,7 +208,7 @@ async function handle(req,res,settings,db,selfPort,commerceReview){
    if(schema?.mode!==(production?'production':'production-preview'))return responseError(res,503,'Service unavailable.');
    res.writeHead(200,{'content-type':'application/json; charset=utf-8','cache-control':'no-store',
     'x-content-type-options':'nosniff','strict-transport-security':'max-age=31536000'});
-   return res.end(JSON.stringify(health?{ok:true}:{ok:true,mode:'production-preview',realOrders:false}));
+   return res.end(JSON.stringify(health?(production&&settings.mainUi?{ok:true,mode:'main',demo:false}:{ok:true}):{ok:true,mode:'production-preview',realOrders:false}));
   }
   if(official&&serveAiRuntime(method,url,res,settings))return;
   if(official&&method==='GET'&&url.pathname==='/api/ai/health'){
@@ -232,7 +253,7 @@ function main(){
  const db=openDb(preview||production?isolatedCommercePath(settings.dir,{commerceReview:review,production}):join(settings.dir,volumeFile),
   fileURLToPath(new URL(migrations,import.meta.url)),{nativeOnly:review||production});
  const commerceReview=review||production?createCommerceReviewRouter(db,{
-  localFixture:settings.localCommerceFixture===true,deploymentMode:production?'production':'production-preview'
+  localFixture:settings.localCommerceFixture===true,deploymentMode:production?'production':'production-preview',mainUi:settings.mainUi===true
  }):null;
  const server=createServer({maxHeaderSize:16384,requestTimeout:10000,headersTimeout:6000},
   (req,res)=>void handle(req,res,settings,db,()=>server.address().port,commerceReview));
